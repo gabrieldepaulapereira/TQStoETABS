@@ -16,6 +16,7 @@ desktop = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
     "websockets>=13",
+    "comtypes>=1.4; sys_platform == 'win32'",   # validacao no ETABS via COM (Fase 4)
 ]
 
 [project.scripts]

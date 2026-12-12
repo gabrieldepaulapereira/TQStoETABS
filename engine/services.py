@@ -178,3 +178,42 @@ def convert(folder: str, output: str | None, cfg: Config,
         "diagnostics": [diag_dict(dg) for dg in result.diagnostics],
         "diag_counts": diag_counts(result.diagnostics),
     }
+
+
+# --------------------------------------------------------------- validacao no ETABS (Fase 4)
+def validate_etabs(folder: str, output: str | None, reference: str | None, cfg: Config,
+                   progress: Callable[[float, str], None] | None = None,
+                   cancel: threading.Event | None = None) -> dict[str, Any]:
+    """Gera o .e2k, importa no ETABS (instancia propria, oculta) e compara; opcionalmente com a referencia.
+
+    Roda o caso de uso inteiro na thread STA do COM (`engine/etabs_com.py`); o progresso e repassado ao job.
+    """
+    from tqs2etabs.application.validate_etabs import format_validation_report, validate_in_etabs
+
+    from . import etabs_com
+
+    report = progress or (lambda f, t: None)
+    res = etabs_com.run_in_sta(validate_in_etabs, folder, output, reference, cfg, None, None, report)
+    out: dict[str, Any] = {
+        "e2k_path": str(res.e2k_path),
+        "readback_ok": res.readback_ok,
+        "etabs_version": res.snapshot.program_version,
+        "counts": res.snapshot.counts(),
+        "readback": [diag_dict(d) for d in res.readback],
+        "readback_counts": diag_counts(res.readback),
+        "report_md": format_validation_report(res),
+    }
+    if res.reference is not None:
+        c = res.reference
+        out["reference"] = {
+            "source": c.ref_source,
+            "offset": list(c.offset),
+            "offset_method": c.offset_method,
+            "stories_matched": c.stories_matched,
+            "stories_gen_only": c.stories_gen_only,
+            "stories_ref_only": c.stories_ref_only,
+            "totals": {k: list(v) for k, v in c.totals().items()},
+            "diagnostics": [diag_dict(d) for d in c.diagnostics],
+            "diag_counts": diag_counts(c.diagnostics),
+        }
+    return out

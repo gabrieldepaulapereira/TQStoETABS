@@ -69,6 +69,27 @@ def main(argv: list[str] | None = None) -> int:
     bl.add_argument("--template", type=Path, default=None, help=".e2k de referencia: materiais, secoes, casos e "
                     "combinacoes do escritorio")
 
+    va = sub.add_parser("validate-etabs", help="gera o .e2k, importa no ETABS (via COM, instancia propria e oculta) "
+                        "e confere; opcionalmente compara com o modelo de referencia do escritorio")
+    va.add_argument("folder", type=Path)
+    va.add_argument("-o", "--out", type=Path, default=None, help="arquivo .e2k gerado (padrao: pasta temporaria)")
+    va.add_argument("--reference", type=Path, default=None, help="modelo de referencia (.e2k, .$et, .EDB ou snapshot .json)")
+    va.add_argument("--report", type=Path, default=None, help="grava o relatorio Markdown")
+    va.add_argument("--snapshots", type=Path, default=None, help="pasta onde gravar os snapshots JSON lidos do ETABS")
+    va.add_argument("--etabs-exe", default=None, help="ETABS.exe a usar (padrao: o mais novo instalado)")
+    va.add_argument("--config", type=Path, default=None)
+    va.add_argument("--template", type=Path, default=None)
+
+    sn = sub.add_parser("etabs-snapshot", help="abre uma copia do modelo no ETABS (oculto) e grava o snapshot JSON")
+    sn.add_argument("model", type=Path, help=".e2k, .$et ou .EDB")
+    sn.add_argument("-o", "--out", type=Path, required=True)
+    sn.add_argument("--etabs-exe", default=None)
+
+    cs = sub.add_parser("compare-snapshots", help="compara dois snapshots JSON (gerado x referencia) sem abrir o ETABS")
+    cs.add_argument("generated", type=Path)
+    cs.add_argument("reference", type=Path)
+    cs.add_argument("--report", type=Path, default=None)
+
     args = ap.parse_args(argv)
     if args.cmd == "analyze":
         if not args.ldf.exists():
@@ -117,6 +138,37 @@ def main(argv: list[str] | None = None) -> int:
         if args.report:
             args.report.write_text(text, encoding="utf-8")
         return 1 if result.has_errors else 0
+    if args.cmd == "validate-etabs":
+        from .application.validate_etabs import format_validation_report, validate_in_etabs
+
+        if not args.folder.is_dir():
+            print(f"Pasta nao encontrada: {args.folder}", file=sys.stderr)
+            return 2
+        res = validate_in_etabs(args.folder, args.out, args.reference,
+                                _with_template(load_config(args.config), args.template), args.etabs_exe,
+                                args.snapshots, progress=lambda f, t: print(f"  .. {t}", file=sys.stderr))
+        text = format_validation_report(res)
+        print(text)
+        if args.report:
+            args.report.write_text(text, encoding="utf-8")
+        return 0 if res.readback_ok else 1
+    if args.cmd == "etabs-snapshot":
+        from .exporters.etabs.com.reader import snapshot_of_file
+
+        snap = snapshot_of_file(str(args.model), args.etabs_exe, log=lambda m: print(f"  .. {m}", file=sys.stderr))
+        snap.save(args.out)
+        print(f"{snap.counts()}\nSnapshot gravado em {args.out}")
+        return 0
+    if args.cmd == "compare-snapshots":
+        from .exporters.etabs.snapshot import EtabsSnapshot
+        from .validation.reference import compare_reference
+        from .validation.report import format_reference_md
+
+        text = format_reference_md(compare_reference(EtabsSnapshot.load(args.generated), EtabsSnapshot.load(args.reference)))
+        print(text)
+        if args.report:
+            args.report.write_text(text, encoding="utf-8")
+        return 0
     return 0
 
 

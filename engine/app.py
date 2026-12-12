@@ -112,6 +112,31 @@ def create_app(token: str | None = None) -> FastAPI:
         job = jobs.submit("convert", S.convert, folder, output, cfg_core())
         return job.public()
 
+    # --- validacao no ETABS via COM (job) --------------------------------------
+    @app.get(f"{API}/etabs/status", dependencies=[Depends(auth)])
+    async def etabs_status() -> dict[str, Any]:
+        from . import etabs_com
+
+        return etabs_com.available()
+
+    @app.post(f"{API}/jobs/validate_etabs", dependencies=[Depends(auth)])
+    async def start_validate_etabs(data: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        """Gera o E2K da pasta, importa no ETABS (instancia propria e oculta) e compara com o que foi escrito;
+        `reference` (opcional): .e2k/.$et/.EDB ou snapshot .json do modelo do escritorio."""
+        from . import etabs_com
+
+        folder = data.get("folder")
+        if not folder or not os.path.isdir(folder):
+            raise HTTPException(404, f"Pasta nao encontrada: {folder}")
+        reference = data.get("reference") or None
+        if reference and not os.path.isfile(reference):
+            raise HTTPException(404, f"Modelo de referencia nao encontrado: {reference}")
+        st = etabs_com.available()
+        if not st["available"]:
+            raise HTTPException(422, f"ETABS indisponivel: {st['reason']}")
+        job = jobs.submit("validate_etabs", S.validate_etabs, folder, data.get("output") or None, reference, cfg_core())
+        return job.public()
+
     @app.get(f"{API}/jobs/{{job_id}}", dependencies=[Depends(auth)])
     async def get_job(job_id: str) -> dict[str, Any]:
         job = jobs.jobs.get(job_id)

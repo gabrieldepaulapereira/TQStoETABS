@@ -26,6 +26,27 @@
   - **Motor congelado** (`Tqs2EtabsEngine.exe`, ~45 MB) roda standalone: `ENGINE_READY` + `/health` + `/scan`
     OK — PyInstaller embute FastAPI/uvicorn/websockets + `tqs2etabs` + `config/` corretamente.
   - Instalador NSIS: **spike em andamento** (`python tools/build_desktop.py --app`).
+- **Fase 4 (validacao no ETABS via COM): construida e rodada em modelos reais** (2026-12-12). Ver
+  [ETABS_VALIDATION.md](ETABS_VALIDATION.md) e [OFFICE_ETABS_PATTERNS.md](OFFICE_ETABS_PATTERNS.md).
+  - `exporters/etabs/com/` (sessao propria e oculta, nunca se conecta a ETABS aberto; leitor COM ->
+    `EtabsSnapshot`), `validation/` (releitura `ETB-*`, comparacao com referencia `REF-*`, perfil de modelagem,
+    relatorio md), `application/validate_etabs.py`, CLI `validate-etabs` / `etabs-snapshot` / `compare-snapshots`,
+    motor `GET /etabs/status` + job `POST /jobs/validate_etabs` (thread STA), `comtypes` no extra `[desktop]`.
+  - Nucleo intacto. 123 testes + 1 integracao opcional (`TQS2ETABS_ETABS_TESTS=1`).
+  - TESTE importado no ETABS 23.3.1: releitura identica (0 erros).
+  - 8 pares TQS x ETABS (GPA, GPB, MAR, NT, MD, NF, NEX, MHK) + 12 exemplos: 28 leituras no ETABS.
+    **MHK fecha**: paredes 2816 x 2814 m, vigas 6441 x 6449 m, lajes 25072 x 25046 m², piers 99,7%.
+  - **Achados no conversor (propostas, nada aplicado):**
+    1. `absorb_offset_slabs` perde lajes. GPB: L1 de 464 m² absorvida na L102 de 2 m² gera poligono de -78 m²,
+       perda de ~386 m² por pavimento tipo.
+    2. NF: 0 paredes exportadas **sem nenhum aviso**.
+    3. Poligonos de laje invalidos (vertices duplicados / auto-intersecao) que o ETABS recusa: GPA L3/L4, MAR L8/L11.
+    4. Vigas de comprimento zero que o ETABS cria sem secao (NF, 18).
+    5. Cota do TQS != base + soma dos PD (NT/NF 1–3 cm; MAR com pavimento "101 PAV" a 334 m).
+    6. Pavimento `0-Fundacao` com PD 0: paredes de fundacao nao criadas.
+    7. Nomes de pavimento em PT (regra do escritorio: `N-ABREV` em ingles).
+    8. Pier por pilar, nao por perna.
+    9. Apoio 111111 (escritorio: 111000 ou molas).
 
 ## 2. Decisões já tomadas
 
@@ -90,6 +111,11 @@ python tools/build_desktop.py        # --motor só o exe; --app só o instalador
 ```
 
 ## 6. Próximos passos imediatos
+
+- **(Fase 4, decisao do dono)** autorizar as correcoes do nucleo listadas em §1 (cada uma com teste de equivalencia);
+  definir regras de pier por perna / abertura / LB / outrigger; fechar o template do escritorio (diafragma SRD,
+  modificadores, massa, P-Delta, modal, sequencia, combinacoes) a partir de OFFICE_ETABS_PATTERNS.md.
+- MAXI e PLACA ficaram fora: sem LST de planta (gerar no TQS).
 
 - **(conta com ETABS)** implementar a validação via COM e o endpoint de geometria do modelo (dados reais para
   a vista 2D); enviar modelos ETABS/E2K de referência para calibrar a fidelidade.
