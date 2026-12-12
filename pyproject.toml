@@ -11,6 +11,12 @@ dependencies = []
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+# motor sidecar do app desktop (engine/): servidor local consumido pelo front Tauri/React
+desktop = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "websockets>=13",
+]
 
 [project.scripts]
 tqs2etabs = "tqs2etabs.cli:main"

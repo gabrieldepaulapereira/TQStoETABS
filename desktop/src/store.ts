@@ -1,0 +1,123 @@
+// Estado global: projeto em edicao (.t2e), conexao com o motor, varredura da pasta e job de conversao.
+
+import { create } from "zustand";
+import { api, EngineError, runJob } from "./api/engine";
+import type { Building, ConvertResult, Health, Job } from "./api/types";
+
+export type Page = "dashboard" | "import" | "model" | "convert" | "options" | "docs";
+export type Theme = "light" | "dark";
+
+export interface Project {
+  version: 1;
+  name: string;
+  folder: string | null; // pasta do edificio TQS
+  options: { decimalSeparator: string };
+  scan: Building | null; // resultado da varredura (persistido para reabrir sem reprocessar)
+  lastConvert: { outputPath: string | null; at: number; counts: ConvertResult["counts"] } | null;
+}
+
+function emptyProject(): Project {
+  return { version: 1, name: "Novo projeto", folder: null, options: { decimalSeparator: "," }, scan: null, lastConvert: null };
+}
+
+interface State {
+  health: Health | null;
+  engineError: string | null;
+  page: Page;
+  theme: Theme;
+
+  project: Project | null;
+  filePath: string | null;
+  dirty: boolean;
+
+  scanBusy: boolean;
+  scanError: string | null;
+  convertJob: Job | null;
+  convertResult: ConvertResult | null;
+  convertError: string | null;
+
+  setHealth: (h: Health | null, err?: string | null) => void;
+  setPage: (p: Page) => void;
+  setTheme: (t: Theme) => void;
+
+  newProject: () => void;
+  loadProject: (data: unknown, path: string | null) => void;
+  markSaved: (path: string) => void;
+  setName: (name: string) => void;
+  setDecimal: (sep: string) => void;
+
+  scanFolder: (folder: string) => Promise<void>;
+  runConvert: (output?: string | null) => Promise<void>;
+  cancelConvert: () => Promise<void>;
+}
+
+export const useApp = create<State>((set, get) => ({
+  health: null,
+  engineError: null,
+  page: "dashboard",
+  theme: (localStorage.getItem("theme") as Theme) || "light",
+
+  project: null,
+  filePath: null,
+  dirty: false,
+
+  scanBusy: false,
+  scanError: null,
+  convertJob: null,
+  convertResult: null,
+  convertError: null,
+
+  setHealth: (health, err = null) => set({ health, engineError: err }),
+  setPage: (page) => set({ page }),
+  setTheme: (theme) => {
+    localStorage.setItem("theme", theme);
+    document.documentElement.dataset.theme = theme;
+    set({ theme });
+  },
+
+  newProject: () => set({ project: emptyProject(), filePath: null, dirty: false, page: "import", convertResult: null, convertError: null, scanError: null }),
+  loadProject: (data, path) => {
+    const p = data as Project;
+    set({ project: { ...emptyProject(), ...p }, filePath: path, dirty: false, page: "import", convertResult: null, convertError: null, scanError: null });
+  },
+  markSaved: (filePath) => set({ filePath, dirty: false }),
+  setName: (name) => set((s) => (s.project ? { project: { ...s.project, name }, dirty: true } : {})),
+  setDecimal: (sep) => {
+    const p = get().project;
+    if (!p) return;
+    set({ project: { ...p, options: { ...p.options, decimalSeparator: sep } }, dirty: true });
+    api.setSettings({ decimal_separator: sep }).catch(() => undefined);
+  },
+
+  scanFolder: async (folder) => {
+    const p = get().project ?? emptyProject();
+    set({ scanBusy: true, scanError: null });
+    try {
+      const scan = await api.scan(folder);
+      const name = p.name === "Novo projeto" && scan.name ? scan.name : p.name;
+      set({ project: { ...p, name, folder, scan }, dirty: true, scanBusy: false, page: "model" });
+    } catch (e) {
+      set({ scanBusy: false, scanError: e instanceof EngineError ? e.message : String(e) });
+    }
+  },
+
+  runConvert: async (output = null) => {
+    const p = get().project;
+    if (!p?.folder) return;
+    set({ convertError: null, convertResult: null });
+    try {
+      const res = await runJob<ConvertResult>(
+        () => api.startConvert(p.folder!, output),
+        (j) => set({ convertJob: j }),
+      );
+      const lastConvert = { outputPath: res.output_path, at: Date.now(), counts: res.counts };
+      set({ convertResult: res, convertJob: null, project: { ...p, lastConvert }, dirty: true });
+    } catch (e) {
+      set({ convertJob: null, convertError: e instanceof EngineError && e.status === 499 ? null : String((e as Error).message ?? e) });
+    }
+  },
+  cancelConvert: async () => {
+    const j = get().convertJob;
+    if (j) await api.cancel(j.id);
+  },
+}));

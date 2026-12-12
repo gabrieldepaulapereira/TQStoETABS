@@ -1,9 +1,13 @@
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
 *.egg-info/
 .pytest_cache/
-build/
-dist/
-*.json
-!tests/fixtures/*.json
+.mypy_cache/
 .venv/
+venv/
+
+# Saídas de build do desktop (empacotamento)
+dist/
+build.log
+*.log

@@ -1,0 +1,180 @@
+"""Servicos finos sobre o nucleo `tqs2etabs`: validam a entrada e serializam o resultado para o front.
+
+Nenhuma regra de engenharia aqui. Toda a verdade vem dos casos de uso ja existentes (`scan_building`,
+`analyze`, `convert_building_definition`), consumidos como estao.
+"""
+
+from __future__ import annotations
+
+import threading
+from dataclasses import replace
+from pathlib import Path
+from typing import Any, Callable
+
+from tqs2etabs.application.analyze import analyze
+from tqs2etabs.application.building import convert_building_definition
+from tqs2etabs.domain.building import BuildingDefinition, PisoDefinition, PlanDefinition
+from tqs2etabs.domain.config import Config, load_config
+from tqs2etabs.domain.diagnostics import Diagnostic, Level
+from tqs2etabs.domain.elements import ColumnKind, RectSection
+from tqs2etabs.importers.tqs.building import scan_building
+
+
+# --------------------------------------------------------------- configuracao
+def make_config(decimal_separator: str | None = None) -> Config:
+    cfg = load_config()
+    if decimal_separator and decimal_separator != cfg.etabs.decimal_separator:
+        cfg = replace(cfg, etabs=replace(cfg.etabs, decimal_separator=decimal_separator))
+    return cfg
+
+
+# --------------------------------------------------------------- serializadores
+def diag_dict(d: Diagnostic) -> dict[str, Any]:
+    return {
+        "level": d.level.value,
+        "code": d.code,
+        "message": d.message,
+        "source": d.source.value,
+        "location": d.location,
+        "refs": list(d.refs),
+        "action": d.action,
+        "text": d.format(),
+    }
+
+
+def diag_counts(diags) -> dict[str, int]:
+    return {lv.value: sum(1 for d in diags if d.level == lv) for lv in Level}
+
+
+def _plan_dict(p: PlanDefinition) -> dict[str, Any]:
+    return {
+        "tag": p.tag,
+        "name": p.name,
+        "folder": p.folder,
+        "ldf": Path(p.ldf_path).name,
+        "lst": Path(p.lst_path).name if p.lst_path else None,
+        "is_base": p.is_base,
+    }
+
+
+def _piso_dict(p: PisoDefinition) -> dict[str, Any]:
+    return {
+        "index": p.index,
+        "title": p.title,
+        "story_name": p.story_name,
+        "elevation": p.elevation,
+        "height": p.height,
+        "plan_tag": p.plan_tag,
+        "materials": dict(p.materials),
+    }
+
+
+def building_dict(bd: BuildingDefinition) -> dict[str, Any]:
+    return {
+        "name": bd.name,
+        "folder": bd.folder,
+        "base_elevation": bd.base_elevation,
+        "base_plan_tag": bd.base_plan_tag,
+        "plans": [_plan_dict(p) for p in bd.plans.values()],
+        "pisos": [_piso_dict(p) for p in bd.pisos],
+        "concrete": [
+            {"name": c.name, "fck_mpa": c.fck_mpa, "foundation_only": c.foundation_only}
+            for c in bd.concrete_catalog.values()
+        ],
+        "sources": dict(bd.sources),
+        "diagnostics": [diag_dict(d) for d in bd.diagnostics],
+        "diag_counts": diag_counts(bd.diagnostics),
+    }
+
+
+# --------------------------------------------------------------- casos de uso
+def scan(folder: str, cfg: Config) -> dict[str, Any]:
+    bd = scan_building(folder, cfg)
+    return building_dict(bd)
+
+
+def analyze_summary(ldf: str, lst: str | None, cfg: Config) -> dict[str, Any]:
+    r = analyze(ldf, lst, cfg)
+    m = r.model
+    n_rect = sum(1 for c in m.columns.values() if isinstance(c.section, RectSection))
+    n_wall = sum(1 for c in m.columns.values() if c.kind_hint == ColumnKind.WALL)
+    return {
+        "project": {
+            "building": m.project.building,
+            "plan_name": m.project.plan_name,
+            "source_files": [str(f) for f in m.project.source_files],
+            "tqs_version": m.project.tqs_version,
+        },
+        "counts": {
+            "nodes": len(m.nodes),
+            "columns": len(m.columns),
+            "columns_rect": n_rect,
+            "columns_poly": len(m.columns) - n_rect,
+            "columns_shell": n_wall,
+            "columns_frame": len(m.columns) - n_wall,
+            "beams": len(m.beams),
+            "beam_segments": m.beam_segment_count(),
+            "slabs": len(m.slabs),
+            "load_cases": len(m.load_cases),
+        },
+        "cross_checks": [
+            {
+                "element_id": c.element_id,
+                "quantity": c.quantity,
+                "ldf": c.ldf_value,
+                "lst": c.lst_value,
+                "unit": c.unit,
+                "relative_error": c.relative_error,
+                "ok": c.ok(cfg.tolerances.area_check_relative),
+            }
+            for c in r.cross_checks
+        ],
+        "diagnostics": [diag_dict(d) for d in m.diagnostics],
+        "diag_counts": diag_counts(m.diagnostics),
+    }
+
+
+def convert(folder: str, output: str | None, cfg: Config,
+            progress: Callable[[float, str], None] | None = None,
+            cancel: threading.Event | None = None) -> dict[str, Any]:
+    """Varre a pasta do edificio e gera o E2K, repassando o progresso ao job.
+
+    `cancel` e checado dentro do wrapper de progresso: o JobManager ja levanta JobCancelled quando o evento
+    esta setado, entao basta chamar `report(...)` entre as etapas (o que `convert_building_definition` faz).
+    """
+    report = progress or (lambda f, t: None)
+    report(0.02, f"Varrendo a pasta {Path(folder).name}")
+    bd = scan_building(folder, cfg)
+    result = convert_building_definition(bd, output, cfg, progress=report)
+    d = result.description
+    c = d.counts()
+    return {
+        "output_path": str(result.output_path) if result.output_path else None,
+        "has_errors": result.has_errors,
+        "building": {"name": bd.name, "plans": len(bd.plans), "pisos": len(bd.pisos)},
+        "counts": {
+            "stories": len(d.stories),
+            "points": c["points"],
+            "frames": c["frames"],
+            "walls": c["walls"],
+            "slabs": c["slabs"],
+            "piers": c["piers"],
+            "grids": len(d.grids),
+            "materials": len(d.materials),
+            "frame_sections": len(d.frame_sections),
+            "shell_sections": len(d.shell_sections),
+        },
+        "plans": [
+            {
+                "tag": tag,
+                "stories": list(pr.stories),
+                "columns": len(pr.normalization.model.columns),
+                "beams": len(pr.normalization.model.beams),
+                "slabs": len(pr.normalization.model.slabs),
+                "aligned": pr.aligned,
+            }
+            for tag, pr in result.plans.items()
+        ],
+        "diagnostics": [diag_dict(dg) for dg in result.diagnostics],
+        "diag_counts": diag_counts(result.diagnostics),
+    }

@@ -1,0 +1,102 @@
+// Tipos do contrato com o motor (engine/). Espelham os dicts serializados em engine/services.py.
+
+export type Level = "INFO" | "WARNING" | "ERROR";
+export type DiagCounts = Record<Level, number>;
+
+export interface Health {
+  ok: boolean;
+  version: string;
+  core_version: string;
+  uptime_s: number;
+  cpus: number;
+  jobs_running: number;
+  pid: number;
+}
+
+export interface Settings {
+  workers: number | null;
+  workers_active: number;
+  cpus: number;
+  decimal_separator: string;
+  recent: string[];
+}
+
+export interface Diagnostic {
+  level: Level;
+  code: string;
+  message: string;
+  source: string;
+  location: string | null;
+  refs: string[];
+  action: string | null;
+  text: string;
+}
+
+export interface PlanDef {
+  tag: string;
+  name: string;
+  folder: string;
+  ldf: string;
+  lst: string | null;
+  is_base: boolean;
+}
+
+export interface PisoDef {
+  index: number;
+  title: string;
+  story_name: string;
+  elevation: number;
+  height: number;
+  plan_tag: string;
+  materials: Record<string, string>;
+}
+
+export interface Building {
+  name: string;
+  folder: string;
+  base_elevation: number;
+  base_plan_tag: string | null;
+  plans: PlanDef[];
+  pisos: PisoDef[];
+  concrete: { name: string; fck_mpa: number; foundation_only: boolean }[];
+  sources: Record<string, string>;
+  diagnostics: Diagnostic[];
+  diag_counts: DiagCounts;
+}
+
+export interface ConvertResult {
+  output_path: string | null;
+  has_errors: boolean;
+  building: { name: string; plans: number; pisos: number };
+  counts: {
+    stories: number;
+    points: number;
+    frames: number;
+    walls: number;
+    slabs: number;
+    piers: number;
+    grids: number;
+    materials: number;
+    frame_sections: number;
+    shell_sections: number;
+  };
+  plans: { tag: string; stories: string[]; columns: number; beams: number; slabs: number; aligned: number }[];
+  diagnostics: Diagnostic[];
+  diag_counts: DiagCounts;
+}
+
+export type JobStatus = "queued" | "running" | "done" | "error" | "cancelled";
+
+export interface Job<T = unknown> {
+  id: string;
+  kind: string;
+  status: JobStatus;
+  progress: number; // 0..1; -1 = indeterminado
+  message: string;
+  error: string | null;
+  created: number;
+  started: number | null;
+  finished: number | null;
+  elapsed_s: number;
+  result?: T;
+}
