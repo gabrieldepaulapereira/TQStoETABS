@@ -64,6 +64,21 @@ export interface Building {
   diag_counts: DiagCounts;
 }
 
+// Geometria em planta do modelo E2K (metros; origem no canto inferior esquerdo). Objetos sao definidos
+// uma vez pelos pontos e atribuidos a um ou mais pavimentos (campo `stories`).
+export interface GeoStory { name: string; elevation: number; height: number; is_base: boolean }
+export interface GeoPoint { name: string; x: number; y: number; stories: string[]; dz: number }
+export interface GeoFrame { name: string; kind: "BEAM" | "COLUMN"; i: string; j: string; stories: string[]; section: string | null }
+export interface GeoArea { name: string; kind: "PANEL" | "FLOOR" | "OPENING"; points: string[]; stories: string[]; pier: string | null }
+export interface GeoGrid { label: string; dir: string; coord: number }
+export interface Geometry {
+  stories: GeoStory[];
+  points: GeoPoint[];
+  frames: GeoFrame[];
+  areas: GeoArea[];
+  grids: GeoGrid[];
+}
+
 export interface ConvertResult {
   output_path: string | null;
   has_errors: boolean;
@@ -84,6 +99,7 @@ export interface ConvertResult {
   diagnostics: Diagnostic[];
   diag_counts: DiagCounts;
   not_exported?: NotExported[];
+  geometry?: Geometry;
 }
 
 /** Elemento do TQS sem objeto no E2K (incorporated=false: NAO importado por problema). */

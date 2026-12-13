@@ -87,6 +87,50 @@ def building_dict(bd: BuildingDefinition) -> dict[str, Any]:
     }
 
 
+def geometry_dict(d) -> dict[str, Any]:
+    """Serializa a geometria em planta do modelo E2K para o front desenhar (pura leitura do EtabsDescription).
+
+    Coordenadas em metros, origem ja transladada para o canto inferior esquerdo (origin_shift aplicado no
+    nucleo). Objetos sao definidos uma vez pelos pontos e atribuidos a um ou mais pavimentos; por isso cada
+    frame/area carrega a lista de `stories` em que aparece, e o front filtra pelo pavimento selecionado.
+    """
+    return {
+        "stories": [
+            {"name": s.name, "elevation": s.elevation, "height": s.height, "is_base": s.is_base}
+            for s in d.stories
+        ],
+        "points": [
+            {"name": p.name, "x": p.x, "y": p.y, "stories": list(p.stories), "dz": p.dz}
+            for p in d.points
+        ],
+        "frames": [
+            {
+                "name": f.name,
+                "kind": f.kind,  # BEAM | COLUMN
+                "i": f.point_i,
+                "j": f.point_j,
+                "stories": [a.story for a in f.assignments],
+                "section": f.assignments[0].section if f.assignments else None,
+            }
+            for f in d.frames
+        ],
+        "areas": [
+            {
+                "name": a.name,
+                "kind": a.kind,  # PANEL (parede) | FLOOR (laje) | OPENING (abertura)
+                "points": list(a.points),
+                "stories": [asg.story for asg in a.assignments],
+                "pier": a.assignments[0].pier if a.assignments else None,
+            }
+            for a in d.areas
+        ],
+        "grids": [
+            {"label": g.label, "dir": g.direction, "coord": g.coordinate}
+            for g in d.grids
+        ],
+    }
+
+
 # --------------------------------------------------------------- casos de uso
 def scan(folder: str, cfg: Config) -> dict[str, Any]:
     bd = scan_building(folder, cfg)
@@ -184,6 +228,7 @@ def convert(folder: str, output: str | None, cfg: Config,
              "incorporated": x.incorporated, "reason": x.reason, "code": x.code}
             for x in not_exported(result)
         ],
+        "geometry": geometry_dict(d),
     }
 
 
