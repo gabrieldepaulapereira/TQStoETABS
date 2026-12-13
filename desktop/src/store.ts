@@ -4,7 +4,10 @@ import { create } from "zustand";
 import { api, EngineError, runJob } from "./api/engine";
 import type { Building, ConvertResult, Health, Job } from "./api/types";
 
-export type Page = "dashboard" | "import" | "model" | "convert" | "options" | "docs";
+export type Page = "dashboard" | "import" | "criteria" | "levels" | "generate" | "visualize" | "export" | "etabs" | "settings" | "docs";
+// Etapas do fluxo (ordem no rail), subconjunto de Page
+export const STEPS = ["import", "criteria", "levels", "generate", "visualize", "export", "etabs"] as const;
+export type Step = (typeof STEPS)[number];
 export type Theme = "light" | "dark";
 
 export interface Project {
@@ -35,6 +38,7 @@ interface State {
   convertJob: Job | null;
   convertResult: ConvertResult | null;
   convertError: string | null;
+  approved: boolean; // ajustes de modelagem revisados e aprovados pelo usuario
 
   setHealth: (h: Health | null, err?: string | null) => void;
   setPage: (p: Page) => void;
@@ -45,6 +49,7 @@ interface State {
   markSaved: (path: string) => void;
   setName: (name: string) => void;
   setDecimal: (sep: string) => void;
+  setApproved: (v: boolean) => void;
 
   scanFolder: (folder: string) => Promise<void>;
   runConvert: (output?: string | null) => Promise<void>;
@@ -55,7 +60,7 @@ export const useApp = create<State>((set, get) => ({
   health: null,
   engineError: null,
   page: "dashboard",
-  theme: (localStorage.getItem("theme") as Theme) || "light",
+  theme: (localStorage.getItem("theme") as Theme) || "dark",
 
   project: null,
   filePath: null,
@@ -66,6 +71,7 @@ export const useApp = create<State>((set, get) => ({
   convertJob: null,
   convertResult: null,
   convertError: null,
+  approved: false,
 
   setHealth: (health, err = null) => set({ health, engineError: err }),
   setPage: (page) => set({ page }),
@@ -75,10 +81,10 @@ export const useApp = create<State>((set, get) => ({
     set({ theme });
   },
 
-  newProject: () => set({ project: emptyProject(), filePath: null, dirty: false, page: "import", convertResult: null, convertError: null, scanError: null }),
+  newProject: () => set({ project: emptyProject(), filePath: null, dirty: false, page: "import", convertResult: null, convertError: null, scanError: null, approved: false }),
   loadProject: (data, path) => {
     const p = data as Project;
-    set({ project: { ...emptyProject(), ...p }, filePath: path, dirty: false, page: "import", convertResult: null, convertError: null, scanError: null });
+    set({ project: { ...emptyProject(), ...p }, filePath: path, dirty: false, page: "import", convertResult: null, convertError: null, scanError: null, approved: false });
   },
   markSaved: (filePath) => set({ filePath, dirty: false }),
   setName: (name) => set((s) => (s.project ? { project: { ...s.project, name }, dirty: true } : {})),
@@ -88,6 +94,7 @@ export const useApp = create<State>((set, get) => ({
     set({ project: { ...p, options: { ...p.options, decimalSeparator: sep } }, dirty: true });
     api.setSettings({ decimal_separator: sep }).catch(() => undefined);
   },
+  setApproved: (approved) => set({ approved }),
 
   scanFolder: async (folder) => {
     const p = get().project ?? emptyProject();
@@ -95,7 +102,7 @@ export const useApp = create<State>((set, get) => ({
     try {
       const scan = await api.scan(folder);
       const name = p.name === "Novo projeto" && scan.name ? scan.name : p.name;
-      set({ project: { ...p, name, folder, scan }, dirty: true, scanBusy: false, page: "model" });
+      set({ project: { ...p, name, folder, scan }, dirty: true, scanBusy: false, page: "levels", approved: false, convertResult: null });
     } catch (e) {
       set({ scanBusy: false, scanError: e instanceof EngineError ? e.message : String(e) });
     }
@@ -104,7 +111,7 @@ export const useApp = create<State>((set, get) => ({
   runConvert: async (output = null) => {
     const p = get().project;
     if (!p?.folder) return;
-    set({ convertError: null, convertResult: null });
+    set({ convertError: null, convertResult: null, approved: false });
     try {
       const res = await runJob<ConvertResult>(
         () => api.startConvert(p.folder!, output),

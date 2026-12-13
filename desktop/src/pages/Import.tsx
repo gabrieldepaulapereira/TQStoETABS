@@ -61,7 +61,7 @@ export function Import() {
                 {project.scan.plans.length} plantas &middot; {project.scan.pisos.length} pisos &middot; base {project.scan.base_elevation.toFixed(2)} m
               </div>
             </div>
-            <button className="btn btn-primary" onClick={() => setPage("model")}>Ver o modelo &rarr;</button>
+            <button className="btn btn-primary" onClick={() => setPage("levels")}>Ver o modelo &rarr;</button>
           </div>
         )}
       </div>

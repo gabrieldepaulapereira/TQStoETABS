@@ -22,7 +22,7 @@ export function Model() {
       <PageHeader
         title={scan.name}
         subtitle={`${scan.folder}`}
-        actions={<button className="btn btn-primary" onClick={() => setPage("convert")}><FileDown size={15} /> Exportar E2K</button>}
+        actions={<button className="btn btn-primary" onClick={() => setPage("generate")}><FileDown size={15} /> Gerar E2K</button>}
       />
       <div className="space-y-5 p-6">
         <div className="grid grid-cols-4 gap-3">
