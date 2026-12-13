@@ -6,7 +6,7 @@ from tqs2etabs.domain.config import Config, EtabsOptions, ModelingPolicy
 from tqs2etabs.domain.diagnostics import Level
 from tqs2etabs.exporters.etabs import build_description, read_e2k_text, verify_export, write_e2k_text
 from tqs2etabs.exporters.etabs.e2k_writer import E2kFormatter
-from tqs2etabs.exporters.etabs.mapping import concrete_e_modulus_nbr6118, etabs_column_angle
+from tqs2etabs.exporters.etabs.mapping import concrete_e_modulus_nbr6118, etabs_column_angle, etabs_column_rect
 from tqs2etabs.geometry_engine import run_engine
 from tqs2etabs.importers.tqs.ldf import build_model, parse_ldf_text
 
@@ -65,6 +65,18 @@ def test_material_and_angle_helpers():
     assert etabs_column_angle(90) == 90.0 and etabs_column_angle(270) == 90.0 and etabs_column_angle(0) == 0.0
 
 
+def test_column_rect_long_side_follows_tqs_footprint():
+    # D (t3) fica ao longo do eixo local 2 (+X com angulo 0): a maior dimensao do TQS tem de sair na mesma direcao
+    # NEXUS P8 / escritorio C1: TQS L=0,60 (em X, ANG 0) e B=1,00 (em Y) -> ETABS D 1,00 B 0,60 ANG 90
+    assert etabs_column_rect(0.60, 1.00, 0.0) == (1.00, 0.60, 90.0)
+    # Infinity SS6.P6: L=2,25 em X -> D 2,25 ao longo de X
+    assert etabs_column_rect(2.25, 1.20, 0.0) == (2.25, 1.20, 0.0)
+    # rotacionado: L ao longo de 30 graus -> D ao longo de 30; B maior -> D ao longo de 120
+    assert etabs_column_rect(0.80, 0.30, 30.0) == (0.80, 0.30, 30.0)
+    assert etabs_column_rect(0.30, 0.80, 30.0) == (0.80, 0.30, 120.0)
+    assert etabs_column_rect(0.30, 0.80, 120.0) == (0.80, 0.30, 30.0)
+
+
 def test_description_mixed_frames_and_walls():
     model, desc, diags, text = _export()
     c = desc.counts()
@@ -73,7 +85,7 @@ def test_description_mixed_frames_and_walls():
     walls = [a for a in desc.areas if a.kind == "PANEL"]
     assert all(a.pier == "P3" and a.section == "W30-C50" for a in walls)
     cols = [f for f in desc.frames if f.kind == "COLUMN"]
-    assert {f.section for f in cols} == {"C40X40-C50", "C60X30-C50"}
+    assert {f.section for f in cols} == {"C40X40-C50", "C30X60-C50"}   # D = maior lado (eixo local 2)
     p4 = next(f for f in cols if f.name == "P4")
     assert p4.angle == 0.0             # TQS ANG 0 -> ETABS 0 (D = B, B = L)
     stair = next(a for a in desc.areas if a.name == "L2")

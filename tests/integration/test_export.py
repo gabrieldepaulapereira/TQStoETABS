@@ -77,7 +77,7 @@ def test_frame_policy_export(ldf_path, lst_path, tmp_path):
     c = res.description.counts()
     assert c["columns"] == 4 and c["piers"] == 8            # P1/P2/P5/P7 frames; P3, P4, P6, P8 paredes (P3/P6 com 3 pernas)
     cols = {f.name: f for f in res.description.frames if f.kind == "COLUMN"}
-    assert cols["P5"].section == "C176X40-C60" and cols["P5"].angle == 90.0
+    assert cols["P5"].section == "C40X176-C60" and cols["P5"].angle == 90.0   # D 1,76 ao longo de Y, como no TQS
     assert not any(d.level == Level.ERROR for d in res.diagnostics)
 
 

@@ -52,9 +52,20 @@ def _cm(v: float) -> str:
 
 
 def etabs_column_angle(tqs_angle_deg: float) -> float:
-    """Rotacao da secao no ETABS (confirmado na importacao): a secao e escrita com
-    D = B do TQS e B = L do TQS, e o angulo do ETABS e o proprio ANG do TQS (mod 180)."""
+    """Angulo do ETABS para a direcao ANG do TQS (mod 180)."""
     return tqs_angle_deg % 180.0
+
+
+def etabs_column_rect(length: float, width: float, tqs_angle_deg: float) -> tuple[float, float, float]:
+    """(D, B, angulo) do pilar retangular no ETABS.
+
+    No ETABS a altura D (t3) fica ao longo do eixo local 2 do pilar, que aponta para +X com angulo 0 e gira com o
+    angulo. No TQS o lado L fica ao longo de ANG e o B perpendicular. D e a maior dimensao (como nos modelos do
+    escritorio: NEXUS C1 = D 1,00 B 0,60 ANG 90 para o P8 do TQS com 0,60 em X e 1,00 em Y), com o angulo apontando
+    para ela. Antes era D = B do TQS com angulo = ANG: todo pilar retangular saia girado 90 graus (Infinity: 226)."""
+    if length >= width:
+        return length, width, etabs_column_angle(tqs_angle_deg)
+    return width, length, etabs_column_angle(tqs_angle_deg + 90.0)
 
 
 class PointIndex:
@@ -547,8 +558,8 @@ class EtabsMapper:
                     base_points.add(p)
                     continue
                 if isinstance(sec_geom, RectSection):
-                    dims = (sec_geom.width, sec_geom.length)      # D = B do TQS, B = L do TQS (feedback da importacao)
-                    angle = etabs_column_angle(sec_geom.angle_deg)
+                    D, B, angle = etabs_column_rect(sec_geom.length, sec_geom.width, sec_geom.angle_deg)
+                    dims = (D, B)
                 else:
                     side = math.sqrt(col.area)
                     dims = (side, side)
