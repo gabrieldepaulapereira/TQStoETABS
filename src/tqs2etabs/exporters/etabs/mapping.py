@@ -227,6 +227,7 @@ class EtabsMapper:
         self.node_to_point: dict[str, str] = {}
         self.frames: list[EFrame] = []
         self.areas: list[EArea] = []
+        self.absorbed: list[tuple[str, str, str]] = []
         self.restraints: list[ERestraint] = []
         self.piers: list[str] = []
         self.grids: dict[tuple[str, float], EGrid] = {}
@@ -1454,6 +1455,7 @@ class EtabsMapper:
             merged = replace(nb, points=u)
             self.areas[self.areas.index(nb)] = merged
             self.areas.remove(t)
+            self.absorbed.append((t.source, t.name, nb.name))
             # cargas de area: media ponderada (forca conservada)
             tot: dict[tuple[str, str], list] = {}
             keep = []
@@ -1505,11 +1507,47 @@ class EtabsMapper:
         return name
 
     # ------------------------------------------------------------ resultado
+    def _final_ring_cleanup(self) -> None:
+        """Ultima limpeza de laje/abertura antes de gravar: ponto na mesma coordenada de seu vizinho e ponta que volta
+        sobre a propria linha (lasca de largura zero) - o ETABS recusa a area (EX_CENTRAL GARAGEM1.L13-1). Vertices
+        alinhados ficam (conexao com vigas)."""
+        out = []
+        for a in self.areas:
+            if a.kind not in ("FLOOR", "OPENING"):
+                out.append(a); continue
+            xy = {q: (self.points[q].x, self.points[q].y) for q in a.points}
+            same = lambda q1, q2: math.dist(xy[q1], xy[q2]) < 0.008      # noqa: E731  (e2k grava em cm)
+            r = [q for i, q in enumerate(a.points) if not same(q, a.points[i - 1])]
+            changed = True
+            while changed and len(r) > 3:
+                changed = False
+                for i in range(len(r)):
+                    p0, p1, p2 = xy[r[i - 1]], xy[r[i]], xy[r[(i + 1) % len(r)]]
+                    u = (p1[0] - p0[0], p1[1] - p0[1]); v = (p2[0] - p1[0], p2[1] - p1[1])
+                    nu, nv = math.hypot(*u), math.hypot(*v)
+                    if nu < 0.008 or nv < 0.008 or (abs(u[0] * v[1] - u[1] * v[0]) / (nu * nv) < 2e-3
+                                                     and u[0] * v[0] + u[1] * v[1] < 0):
+                        del r[i]; changed = True
+                        break
+                    # mesma coordenada fora de sequencia: o anel encosta em si mesmo -> fica (outra regra trata)
+            if len(r) < 3:
+                self.diag.warning("EXP-W-AREA-DEGENERATE", f"{a.name}: contorno sem area apos limpeza; nao exportada",
+                                  Source.EXPORTER, refs=(a.source,))
+                continue
+            if len(r) != len(a.points):
+                self.diag.info("EXP-I-AREA-CLEANED", f"{a.name}: {len(a.points) - len(r)} ponto(s) repetido(s)/ponta de "
+                               "largura zero retirado(s) do contorno (o ETABS recusaria a area)", Source.EXPORTER,
+                               refs=(a.source,))
+                a = replace(a, points=tuple(r))
+            out.append(a)
+        self.areas = out
+
     def build(self) -> tuple[EtabsDescription, tuple[Diagnostic, ...]]:
         if self.config.policy.ignore_vertical_offsets:
             self.notes.append("DFS de vigas e lajes ignorado: tudo no nivel do pavimento (decisao 18.5).")
         assert self.base is not None, "set_base() nao chamado"
         self._resolve_piers()
+        self._final_ring_cleanup()
         stories = tuple(sorted(self.stories, key=lambda s: -s.elevation)) + (self.base,)
         points = tuple(EPoint(p.name, p.x, p.y, p.source_node,
                               tuple(sorted(self.point_stories[p.name], key=lambda n: -self._story_elev(n))), p.dz)
@@ -1527,7 +1565,7 @@ class EtabsMapper:
             piers=tuple(self.piers), notes=tuple(self.notes), node_to_point=dict(self.node_to_point),
             load_patterns=self._load_patterns(), area_loads=_merge_area_loads(self.area_loads),
             line_loads=_merge_line_loads(self.line_loads),
-            template=template, origin_shift=(dx, dy))
+            template=template, origin_shift=(dx, dy), absorbed=tuple(self.absorbed))
         self._load_summary(desc)
         self.diag.info("EXP-I-SUMMARY", "ETABS description: " + ", ".join(f"{k}={v}" for k, v in desc.counts().items()),
                        Source.EXPORTER)

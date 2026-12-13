@@ -172,6 +172,7 @@ class EtabsDescription:
     restraints: tuple[ERestraint, ...]
     piers: tuple[str, ...]
     notes: tuple[str, ...] = ()
+    absorbed: tuple[tuple[str, str, str], ...] = ()   # (laje TQS, painel triangular, area que o recebeu)
     node_to_point: dict[str, str] = field(default_factory=dict)   # "<plan>:<no>" -> ponto (single: "<no>")
     load_patterns: tuple[ELoadPattern, ...] = ()
     area_loads: tuple[EAreaLoad, ...] = ()

@@ -146,8 +146,15 @@ def verify_export(model: StructuralModel, desc: EtabsDescription, e2k: E2kModel,
                 diag.info("XPT-I-SLAB-ALL-HOLE", f"{slab.id}: laje toda dentro do furo (BURACO) do TQS - sem painel "
                           "no ETABS (cargas vao para a laje que existe no lugar)", V, refs=(slab.id,))
                 continue
+        if not names:
+            into = [b for src, t, b in desc.absorbed if src == slab.id and t.startswith(name_prefix)
+                    and e2k.areas.get(b) is not None]
+            if into:
+                diag.info("XPT-I-SLAB-MERGED", f"{plan_key or 'planta'}: {slab.id} (painel triangular) fundida em "
+                          f"{', '.join(into)}", V, refs=(slab.id,))
+                continue
         if not names or any(e2k.areas.get(n) is None for n in names):
-            diag.error("XPT-E-SLAB-MISSING", f"{slab.id} nao encontrada", V, refs=(slab.id,))
+            diag.error("XPT-E-SLAB-MISSING", f"{plan_key or 'planta'}: {slab.id} nao encontrada", V, refs=(slab.id,))
             continue
         if any(e2k.areas[n][0] != "FLOOR" for n in names):
             diag.error("XPT-E-SLAB-CONN", f"{slab.id}: painel que nao e FLOOR", V, refs=(slab.id,))
