@@ -1,12 +1,13 @@
 """Varredura da pasta de um edificio TQS -> BuildingDefinition.
 
-Fontes (ver docs/BUILDING_FILES.md):
-- <pasta>/<planta>/<planta>.LDF          geometria de cada planta (obrigatorio)
-- <pasta>/<planta>/<planta>.LST          tabela "Definicao de Pisos": pisos que usam a planta,
-                                         cota e pe-direito (replicacao do tipo)
+Fontes (ver docs/BUILDING_FILES.md). Nenhum LDF/LST do TQS e lido:
+- <pasta>/EDIFICIO.DAT                   pilares do edificio (secoes por planta)
+- <pasta>/<planta>/EDIFICIO.DAT          vigas, lajes, contornos e cargas de cada planta
+- <pasta>/EDIFICIO.BDE                   plantas, pisos, cota e pe-direito (replicacao do tipo)
+- <pasta>/TABCAR.DAT                     cargas nomeadas
 - <pasta>/ESPACIAL/RESEST2.TXT           fck por piso e tipo de elemento (pilares/vigas/lajes)
 - <pasta>/CONCRETO.DAT                   catalogo de classes de concreto com E do projeto
-Planta sem LST e so com pilares NAS = planta de fundacao (base do modelo).
+Planta so com pilares NAS = planta de fundacao (base do modelo). Ver importers/tqs/dat_source.py.
 """
 
 from __future__ import annotations
@@ -22,39 +23,13 @@ from ...domain.building import BuildingDefinition, ConcreteClass, PisoDefinition
 from ...domain.config import Config
 from ...domain.diagnostics import DiagnosticCollector, Source
 from .common import read_tqs_text
-from .ldf import parse_ldf
-from .lst import parse_lst
-
-_SKIP_DIRS = {"ESPACIAL", "PILAR", "GERAIS", "FUNDAC", "INFRA", "PLANTAS", "PREMOLD", "TUNEL DE VENTO",
-              "REFERENCIAS EXTERNAS", "VIGAS", "ESCADAS", "ESPECIAIS"}
-
+from .dat_source import DatSourceError, open_building
 
 def plan_tag(folder_name: str) -> str:
     norm = unicodedata.normalize("NFKD", folder_name).encode("ascii", "ignore").decode("ascii")
     norm = re.sub(r"^\d+\s*-\s*", "", norm)          # "0 - Fundacao" -> "Fundacao"
     tag = re.sub(r"[^A-Za-z0-9]", "", norm).upper()
     return tag[:10] or "PLAN"
-
-
-def _find_plan_ldf(folder: Path, diag: DiagnosticCollector) -> tuple[Path | None, Path | None]:
-    ldfs = [p for p in folder.iterdir() if p.suffix.upper() == ".LDF"]
-    if not ldfs:
-        return None, None
-    chosen = None
-    for p in ldfs:                                   # preferir o LDF com o nome da pasta
-        if p.stem.lower() == folder.name.lower():
-            chosen = p
-    if chosen is None:
-        with_lst = [p for p in ldfs if p.with_suffix(".LST").exists()]
-        chosen = with_lst[0] if with_lst else max(ldfs, key=lambda p: p.stat().st_mtime)
-    for p in ldfs:
-        if p != chosen:
-            diag.info("BLD-I-STALE-LDF", f"{folder.name}: LDF adicional ignorado ({p.name})", Source.PARSER)
-    lst = chosen.with_suffix(".LST")
-    if not lst.exists():
-        cands = [p for p in folder.iterdir() if p.suffix.upper() == ".LST" and p.stem.upper() != "MENAVI"]
-        lst = cands[0] if cands else None
-    return chosen, lst
 
 
 def read_concrete_catalog(path: Path) -> dict[str, ConcreteClass]:
@@ -115,42 +90,49 @@ def scan_building(folder: Path | str, config: Config | None = None,
     piso_rows: dict[int, tuple[str, float, float, str]] = {}   # index -> (titulo, cota, pd, plan_tag)
     base_candidates: list[tuple[str, int]] = []
 
-    subdirs = [p for p in sorted(root.iterdir()) if p.is_dir()
-               and p.name.upper() not in _SKIP_DIRS and not p.name.startswith(".")]
-    for i, sub in enumerate(subdirs):
-        ldf_path, lst_path = _find_plan_ldf(sub, diag)
-        if ldf_path is None:
+    try:
+        src = open_building(root)
+    except (DatSourceError, OSError, ValueError) as exc:
+        diag.error("BLD-E-NO-DAT", f"Edificio sem EDIFICIO.DAT/EDIFICIO.BDE legiveis: {exc}", Source.PARSER)
+        return BuildingDefinition(root.name, str(root), {}, (), 0.0, None, {}, diag.as_tuple(), sources)
+    sources["building"] = str(root / "EDIFICIO.DAT")
+    sources["levels"] = str(root / "EDIFICIO.BDE")
+    names = src.plan_names
+    for i, pname in enumerate(names):
+        report(0.05 + 0.75 * i / max(len(names), 1), f"Lendo planta {pname} (EDIFICIO.DAT)")
+        try:
+            dp = src.plan(pname)
+        except Exception as exc:  # noqa: BLE001 - planta ilegivel nao derruba o edificio, mas fica visivel
+            diag.error("BLD-E-PLAN-DAT", f"Planta {pname}: EDIFICIO.DAT nao lido ({type(exc).__name__}: {exc})",
+                       Source.PARSER)
             continue
-        report(0.05 + 0.75 * i / max(len(subdirs), 1), f"Lendo planta {sub.name}: {ldf_path.name}")
-        ldf = parse_ldf(ldf_path)
+        ldf, lst = dp.ldf, dp.lst
         if not ldf.nodes and not ldf.columns:
             continue
-        tag = plan_tag(sub.name)
+        tag = plan_tag(pname)
         if tag in plans:
             tag = f"{tag}{len(plans)}"
-        name = ldf.header.plan_name or sub.name
-        lst = parse_lst(lst_path) if lst_path else None
         statuses = {c.status for c in ldf.columns.values()}
         is_base = not ldf.beams and not ldf.slabs and statuses <= {"NAS"} and bool(ldf.columns)
-        plans[tag] = PlanDefinition(tag, name, str(sub), str(ldf_path), str(lst_path) if lst_path else None, is_base)
-        sources[f"plan:{tag}"] = str(ldf_path)
-        if lst and lst.stories:
-            for row in lst.stories:
-                if row.index in piso_rows and piso_rows[row.index][3] != tag:
-                    diag.warning("BLD-W-PISO-DUP", f"Piso {row.index} definido em {piso_rows[row.index][3]} e {tag}",
-                                 Source.PARSER)
-                piso_rows[row.index] = (row.title, row.elevation_m, row.height_m, tag)
-                if "TERREO" in row.flags:
-                    diag.info("BLD-I-TERREO", f"Piso {row.index} ({row.title}) marcado como TERREO no TQS "
-                              f"(cota {row.elevation_m} m, PD {row.height_m} m)", Source.PARSER, refs=(tag,))
-        elif is_base:
+        plans[tag] = PlanDefinition(tag, pname, str(dp.folder), str(dp.dat_path), str(root), is_base)
+        sources[f"plan:{tag}"] = str(dp.dat_path)
+        if not dp.info.get("contorno_lajes", "").startswith("literal"):
+            diag.warning("BLD-W-SLAB-CONTOUR", f"Planta {pname}: contorno das lajes {dp.info.get('contorno_lajes')}",
+                         Source.PARSER, refs=(tag,))
+        rows = [r for r in lst.stories if r.height_m > 1e-6] if is_base else list(lst.stories)
+        if is_base:
             base_candidates.append((tag, len(ldf.columns)))
-        else:
-            diag.error("BLD-E-NO-LST", f"Planta {name} ({sub.name}) sem LST: cota/pe-direito desconhecidos; "
-                       "nao pode ser posicionada", Source.PARSER, refs=(tag,))
+        for row in rows:
+            if row.index in piso_rows and piso_rows[row.index][3] != tag:
+                diag.warning("BLD-W-PISO-DUP", f"Piso {row.index} definido em {piso_rows[row.index][3]} e {tag}",
+                             Source.PARSER)
+            piso_rows[row.index] = (row.title, row.elevation_m, row.height_m, tag)
+            if "TERREO" in row.flags:
+                diag.info("BLD-I-TERREO", f"Piso {row.index} ({row.title}) marcado como TERREO no TQS "
+                          f"(cota {row.elevation_m} m, PD {row.height_m} m)", Source.PARSER, refs=(tag,))
 
     if not piso_rows:
-        diag.error("BLD-E-NO-PISOS", "Nenhuma tabela 'Definicao de Pisos' encontrada nos LSTs", Source.PARSER)
+        diag.error("BLD-E-NO-PISOS", "Nenhum piso no EDIFICIO.BDE", Source.PARSER)
 
     # materiais por piso
     report(0.82, "Lendo ESPACIAL/RESEST2.TXT (fck por piso)")
@@ -220,15 +202,7 @@ def scan_building(folder: Path | str, config: Config | None = None,
     if base_candidates:
         base_tag = max(base_candidates, key=lambda t: t[1])[0]
         diag.info("BLD-I-BASE", f"Planta de fundacao: {base_tag} (cota da base {base_elev:.2f} m)", Source.PARSER)
-    name = root.name
-    for p in plans.values():
-        try:
-            hdr = parse_ldf(p.ldf_path).header
-            if hdr.building:
-                name = hdr.building
-                break
-        except OSError:
-            pass
+    name = src.cadastro.nome or root.name
     report(1.0, f"Edificio '{name}': {len(plans)} plantas, {len(pisos)} pisos")
     diag.info("BLD-I-SUMMARY", f"Edificio '{name}': {len(plans)} plantas, {len(pisos)} pisos "
               f"({pisos[0].elevation if pisos else 0:.2f} a {pisos[-1].elevation if pisos else 0:.2f} m)", Source.PARSER)

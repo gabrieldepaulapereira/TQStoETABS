@@ -11,7 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable
 
-from tqs2etabs.application.analyze import analyze
+from tqs2etabs.application.analyze import analyze_plan
 from tqs2etabs.application.building import convert_building_definition, not_exported
 from tqs2etabs.domain.building import BuildingDefinition, PisoDefinition, PlanDefinition
 from tqs2etabs.domain.config import Config, load_config
@@ -71,8 +71,7 @@ def _plan_dict(p: PlanDefinition) -> dict[str, Any]:
         "tag": p.tag,
         "name": p.name,
         "folder": p.folder,
-        "ldf": Path(p.ldf_path).name,
-        "lst": Path(p.lst_path).name if p.lst_path else None,
+        "source": str(Path(p.dat_path).relative_to(Path(p.building_root))) if p.building_root else p.dat_path,
         "is_base": p.is_base,
     }
 
@@ -157,8 +156,10 @@ def scan(folder: str, cfg: Config) -> dict[str, Any]:
     return building_dict(bd)
 
 
-def analyze_summary(ldf: str, lst: str | None, cfg: Config) -> dict[str, Any]:
-    r = analyze(ldf, lst, cfg)
+def analyze_summary(folder: str, plan: str, cfg: Config) -> dict[str, Any]:
+    """Resumo de uma planta lida do EDIFICIO.DAT/BDE do edificio <folder>."""
+    pd = PlanDefinition(plan, plan, str(Path(folder) / plan), str(Path(folder) / plan / "EDIFICIO.DAT"), folder)
+    r = analyze_plan(pd, cfg)
     m = r.model
     n_rect = sum(1 for c in m.columns.values() if isinstance(c.section, RectSection))
     n_wall = sum(1 for c in m.columns.values() if c.kind_hint == ColumnKind.WALL)

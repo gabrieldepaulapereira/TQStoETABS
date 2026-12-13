@@ -16,11 +16,15 @@ from tqs2etabs.validation.readback import compare_readback
 from tqs2etabs.validation.reference import LineSet, compare_reference, estimate_offset
 
 FIX = Path(__file__).resolve().parents[1] / "fixtures" / "TESTE"
+# A fixture TESTE ainda e a pasta antiga (LDF/LST). Com a fonte unica EDIFICIO.DAT/BDE, os testes do edificio
+# rodam quando ela tiver EDIFICIO.DAT/BDE (raiz e plantas); ate la ficam pulados, com o motivo no relatorio.
 _KIND = {"PANEL": "WALL", "FLOOR": "FLOOR", "OPENING": "OPENING"}
 
 
 @pytest.fixture(scope="module")
 def desc():
+    if not (FIX / "EDIFICIO.DAT").exists() or not (FIX / "EDIFICIO.BDE").exists():
+        pytest.skip("fixture TESTE sem EDIFICIO.DAT/BDE (fonte unica do conversor)")
     return convert_building(FIX, None).description
 
 

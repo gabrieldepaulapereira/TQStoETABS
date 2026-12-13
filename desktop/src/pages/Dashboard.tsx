@@ -28,7 +28,7 @@ export function Dashboard() {
 
   return (
     <div>
-      <PageHeader title="Tqs2Etabs" subtitle="Conversor de plantas de formas do TQS (LDF/LST) para modelos analiticos do ETABS (E2K)." />
+      <PageHeader title="Tqs2Etabs" subtitle="Conversor de plantas de formas do TQS (EDIFICIO.DAT/BDE) para modelos analiticos do ETABS (E2K)." />
       <div className="p-6">
         <div className="grid grid-cols-3 gap-3">
           <button className="card flex flex-col items-start gap-2 p-5 text-left transition-colors hover:border-[var(--accent)]" onClick={newProject}>

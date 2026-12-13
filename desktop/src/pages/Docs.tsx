@@ -22,8 +22,10 @@ export function Docs() {
         <section className="card p-5">
           <h2 className="text-[15px] font-semibold">Arquivos do TQS</h2>
           <ul className="mt-2 space-y-1 text-muted">
-            <li><code>.LDF</code> — fonte geometrica completa (nos em cm, pilares, vigas, lajes, cargas).</li>
-            <li><code>.LST</code> — fonte das cotas/pe-direito dos pisos, avisos do TQS e quantidades para validacao cruzada.</li>
+            <li><code>EDIFICIO.DAT</code> (raiz e de cada planta) — fonte geometrica completa: pilares, vigas, lajes e cargas do Modelador.</li>
+            <li><code>EDIFICIO.BDE</code> — plantas, pisos, cotas e pe-direito.</li>
+            <li><code>TABCAR.DAT</code>, <code>CONCRETO.DAT</code>, <code>ESPACIAL/RESEST2.TXT</code> — cargas nomeadas, classes de concreto e fck por piso.</li>
+            <li>Os arquivos <code>.LDF</code>/<code>.LST</code> do TQS nao sao lidos.</li>
           </ul>
           <p className="mt-2 text-muted">O motor de engenharia e o mesmo da CLI/nucleo <code>tqs2etabs</code>, intacto: esta tela apenas o opera.</p>
         </section>

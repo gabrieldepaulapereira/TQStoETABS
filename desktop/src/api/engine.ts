@@ -77,7 +77,7 @@ export const api = {
     call<Settings>("/settings", { method: "PUT", body: JSON.stringify(patch) }),
   config: () => call<Criteria>("/config"),
   scan: (folder: string, options?: EngineOptions) => post<Building>("/scan", { folder, options }),
-  analyze: (ldf: string, lst?: string | null) => post<unknown>("/analyze", { ldf, lst }),
+  analyze: (folder: string, plan: string) => post<unknown>("/analyze", { folder, plan }),
   startConvert: (folder: string, output?: string | null, options?: EngineOptions) => post<Job>("/jobs/convert", { folder, output, options }),
   job: <T>(id: string) => call<Job<T>>(`/jobs/${id}`),
   cancel: (id: string) => call<{ cancelled: boolean }>(`/jobs/${id}`, { method: "DELETE" }),

@@ -36,8 +36,7 @@ export interface PlanDef {
   tag: string;
   name: string;
   folder: string;
-  ldf: string;
-  lst: string | null;
+  source: string;
   is_base: boolean;
 }
 

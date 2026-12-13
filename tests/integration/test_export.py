@@ -67,8 +67,8 @@ def test_report_and_cli(result, ldf_path, tmp_path, capsys):
     text = format_export_report(result)
     assert "ETABS generation" in text and "Post-export validation" in text and "0 erro(s)" in text
     out = tmp_path / "m.e2k"
-    rc = main(["export", str(ldf_path), "-o", str(out), "--report", str(tmp_path / "r.txt")])
-    assert rc == 0 and out.exists() and (tmp_path / "r.txt").exists()
+    rc = main(["export", str(ldf_path.parent), "25 - Tipo", "-o", str(out)])   # sem EDIFICIO.DAT: nao le o LDF
+    assert rc == 2 and not out.exists()
 
 
 def test_frame_policy_export(ldf_path, lst_path, tmp_path):

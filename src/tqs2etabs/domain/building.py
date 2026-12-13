@@ -10,10 +10,10 @@ from .diagnostics import Diagnostic
 @dataclass(frozen=True, slots=True)
 class PlanDefinition:
     tag: str                     # nome curto para objetos ETABS (ex.: TIPO1)
-    name: str                    # nome do pavimento no LDF ("Tipo 1")
+    name: str                    # nome da planta no TQS (pasta / EDIFICIO.BDE)
     folder: str
-    ldf_path: str
-    lst_path: str | None = None
+    dat_path: str                # <planta>/EDIFICIO.DAT
+    building_root: str           # pasta do edificio (EDIFICIO.DAT/BDE da raiz)
     is_base: bool = False        # planta de fundacao (so pilares que nascem)
 
 

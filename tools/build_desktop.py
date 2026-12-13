@@ -24,10 +24,11 @@ TAURI = ROOT / "desktop" / "src-tauri"
 MOTOR_DIST = TAURI / "motor-dist"
 BUILD = ROOT / "dist" / "_motor_build"
 
-# bibliotecas que o PyInstaller nao precisa arrastar (o nucleo e stdlib puro; o front usa o navegador do Tauri)
-EXCLUDES = ["streamlit", "plotly", "pandas", "numpy", "matplotlib", "tkinter", "IPython", "pytest",
+# bibliotecas que o PyInstaller nao precisa arrastar (o front usa o navegador do Tauri). numpy fica: o shapely
+# (leitura do EDIFICIO.DAT, importers/tqs/edificio_dat) depende dele
+EXCLUDES = ["streamlit", "plotly", "pandas", "matplotlib", "tkinter", "IPython", "pytest",
             "PySide6", "PyQt5", "PyQt6", "notebook", "setuptools", "pip"]
-COLLECT = ["uvicorn", "websockets", "engine", "tqs2etabs"]
+COLLECT = ["uvicorn", "websockets", "engine", "tqs2etabs", "shapely"]
 HIDDEN = ["uvicorn.logging", "uvicorn.loops.auto", "uvicorn.protocols.http.auto",
           "uvicorn.protocols.websockets.auto", "uvicorn.lifespan.on"]
 # os TOMLs de configuracao do nucleo (config/default.toml) viajam junto

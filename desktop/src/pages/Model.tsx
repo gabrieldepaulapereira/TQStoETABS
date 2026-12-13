@@ -42,8 +42,7 @@ export function Model() {
                 <tr className="border-b border-line text-left text-muted">
                   <th className="px-3 py-2 font-medium">Tag</th>
                   <th className="px-3 py-2 font-medium">Pavimento</th>
-                  <th className="px-3 py-2 font-medium">LDF</th>
-                  <th className="px-3 py-2 font-medium">LST</th>
+                  <th className="px-3 py-2 font-medium">Fonte</th>
                   <th className="px-3 py-2 font-medium">Fundacao</th>
                 </tr>
               </thead>
@@ -52,8 +51,7 @@ export function Model() {
                   <tr key={p.tag} className="border-b border-line last:border-0">
                     <td className="px-3 py-2 font-semibold">{p.tag}</td>
                     <td className="px-3 py-2">{p.name}</td>
-                    <td className="px-3 py-2 text-muted">{p.ldf}</td>
-                    <td className="px-3 py-2 text-muted">{p.lst ?? "—"}</td>
+                    <td className="px-3 py-2 text-muted">{p.source}</td>
                     <td className="px-3 py-2">{p.is_base ? "sim" : "—"}</td>
                   </tr>
                 ))}

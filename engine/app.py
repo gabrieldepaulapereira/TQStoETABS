@@ -102,13 +102,12 @@ def create_app(token: str | None = None) -> FastAPI:
 
     @app.post(f"{API}/analyze", dependencies=[Depends(auth)])
     async def analyze(data: dict[str, Any] = Body(...)) -> dict[str, Any]:
-        """Le uma planta (LDF + LST opcional) e devolve o resumo do modelo intermediario."""
-        ldf = data.get("ldf")
-        if not ldf or not os.path.isfile(ldf):
-            raise HTTPException(404, f"LDF nao encontrado: {ldf}")
-        lst = data.get("lst") or None
+        """Le uma planta do EDIFICIO.DAT/BDE ({folder, plan}) e devolve o resumo do modelo intermediario."""
+        folder, plan = data.get("folder"), data.get("plan")
+        if not folder or not plan or not os.path.isfile(os.path.join(folder, plan, "EDIFICIO.DAT")):
+            raise HTTPException(404, f"EDIFICIO.DAT da planta nao encontrado: {folder} / {plan}")
         try:
-            return await jobs.run_thread(S.analyze_summary, ldf, lst, cfg_core())
+            return await jobs.run_thread(S.analyze_summary, folder, plan, cfg_core())
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(422, f"Falha ao ler a planta: {exc}") from exc
 

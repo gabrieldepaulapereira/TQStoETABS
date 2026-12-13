@@ -148,9 +148,8 @@ def test_report_and_cli(result, ldf_path, tmp_path, capsys):
                      "X grids: 6", "Y grids: 2", "Errors: 0   Warnings: 0", "BEFORE (-19.67, 24.74)",
                      "AFTER  (-19.56, 24.74)", "TQS warnings mapped"):
         assert expected in text, expected
-    rc = main(["normalize", str(ldf_path), "--report", str(tmp_path / "audit.txt"), "--json", str(tmp_path / "m.json")])
-    assert rc == 0
-    assert (tmp_path / "audit.txt").exists() and (tmp_path / "m.json").exists()
+    rc = main(["normalize", str(ldf_path.parent), "25 - Tipo", "--report", str(tmp_path / "audit.txt")])
+    assert rc == 2 and not (tmp_path / "audit.txt").exists()   # sem EDIFICIO.DAT: nao le o LDF
 
 
 def test_frame_policy_changes_grids(ldf_path, lst_path):

@@ -24,7 +24,7 @@ from ..geometry_engine.common import fmt
 from ..geometry_engine.multi_story import (align_columns_to_reference, lock_columns, thinnest_reference,
                                           translate_column)
 from ..importers.tqs.building import scan_building
-from .analyze import analyze
+from .analyze import analyze_plan
 from .comparison import compare
 from .normalize import NormalizationResult, format_audit_report
 from .tqs_warnings import map_tqs_warnings
@@ -88,7 +88,7 @@ def convert_building_definition(bd: BuildingDefinition, output: Path | str | Non
     for i, tag in enumerate(order):
         plan = bd.plans[tag]
         report(0.05 + 0.15 * i / max(len(order), 1), f"Planta {tag}: lendo")
-        analyses[tag] = analyze(plan.ldf_path, plan.lst_path, config)
+        analyses[tag] = analyze_plan(plan, config)
     reference.update(thinnest_reference({t: analyses[t].model for t in order if not bd.plans[t].is_base}, config))
 
     # 2a passada (votacao): cada planta propoe o movimento dos pilares/paredes (ortogonalizacao, eixo comum);
@@ -272,8 +272,7 @@ def format_building_report(result: BuildingResult, verbose: bool = False) -> str
         f"{' (planta ' + bd.base_plan_tag + ')' if bd.base_plan_tag else ''}")
     for tag, plan in bd.plans.items():
         pisos = [p.index for p in bd.pisos if p.plan_tag == tag]
-        add(f"  {tag:10} {plan.name:20} LDF={Path(plan.ldf_path).name:22} LST={'sim' if plan.lst_path else 'nao':3} "
-            f"pisos={pisos if pisos else '(fundacao)'}")
+        add(f"  {tag:10} {plan.name:20} fonte=EDIFICIO.DAT  pisos={pisos if pisos else '(fundacao)'}")
     add("")
     add("Pisos (de baixo para cima)")
     add("--------------------------")

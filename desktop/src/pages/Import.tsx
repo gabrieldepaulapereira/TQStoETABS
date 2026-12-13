@@ -19,7 +19,7 @@ export function Import() {
     <div>
       <PageHeader
         title="Importar TQS"
-        subtitle="Aponte a pasta do edificio (a que contem as subpastas das plantas, cada uma com <planta>.LDF + .LST)."
+        subtitle="Aponte a pasta do edificio (a que contem EDIFICIO.DAT e EDIFICIO.BDE e as subpastas das plantas, cada uma com seu EDIFICIO.DAT)."
         actions={
           <button className="btn btn-primary" onClick={choose} disabled={scanBusy}>
             {scanBusy ? <Loader2 size={15} className="animate-spin" /> : <FolderSearch size={15} />}
