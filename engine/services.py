@@ -148,6 +148,7 @@ def convert(folder: str, output: str | None, cfg: Config,
     result = convert_building_definition(bd, output, cfg, progress=report)
     d = result.description
     c = d.counts()
+    all_diags = _building_diagnostics(result)
     return {
         "output_path": str(result.output_path) if result.output_path else None,
         "has_errors": result.has_errors,
@@ -175,9 +176,23 @@ def convert(folder: str, output: str | None, cfg: Config,
             }
             for tag, pr in result.plans.items()
         ],
-        "diagnostics": [diag_dict(dg) for dg in result.diagnostics],
-        "diag_counts": diag_counts(result.diagnostics),
+        "diagnostics": [diag_dict(dg) for dg in all_diags],
+        "diag_counts": diag_counts(all_diags),
     }
+
+
+def _building_diagnostics(result) -> list[Diagnostic]:
+    """Diagnosticos do edificio + os de cada planta (motor: eixo comum, ortogonalizacao, lajes...), com a planta no
+    local - sao eles que registram os ajustes de modelagem (AXIS-I-LINE, ORTHO-I-FLAT-BEAM...)."""
+    out = list(result.diagnostics)
+    seen = {(d.code, d.message) for d in out}
+    for tag, pr in result.plans.items():
+        for d in pr.normalization.engine.model.diagnostics:
+            if (d.code, d.message) in seen:
+                continue
+            seen.add((d.code, d.message))
+            out.append(replace(d, location=f"{tag}" + (f" / {d.location}" if d.location else "")))
+    return out
 
 
 # --------------------------------------------------------------- validacao no ETABS (Fase 4)

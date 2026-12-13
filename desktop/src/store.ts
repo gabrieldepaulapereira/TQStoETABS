@@ -111,7 +111,9 @@ export const useApp = create<State>((set, get) => ({
   runConvert: async (output = null) => {
     const p = get().project;
     if (!p?.folder) return;
-    set({ convertError: null, convertResult: null, approved: false });
+    // pre-visualizacao (sem arquivo) pede nova aprovacao; exportar o modelo ja aprovado mantem a aprovacao
+    const keep = output !== null && get().approved;
+    set({ convertError: null, convertResult: null, approved: keep });
     try {
       const res = await runJob<ConvertResult>(
         () => api.startConvert(p.folder!, output),
