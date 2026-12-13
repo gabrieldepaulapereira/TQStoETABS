@@ -5,12 +5,20 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "tqs2etabs"
 version = "0.1.0"
-description = "Conversor de plantas de formas do TQS (LDF/LST) para modelos analiticos do ETABS"
+description = "Conversor de modelos do TQS (EDIFICIO.DAT/BDE) para modelos analiticos do ETABS"
 requires-python = ">=3.12"
-dependencies = []
+# shapely (+numpy): geracao das plantas a partir do EDIFICIO.DAT (importers/tqs/edificio_dat)
+dependencies = ["shapely>=2"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+# motor sidecar do app desktop (engine/): servidor local consumido pelo front Tauri/React
+desktop = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "websockets>=13",
+    "comtypes>=1.4; sys_platform == 'win32'",   # validacao no ETABS via COM (Fase 4)
+]
 
 [project.scripts]
 tqs2etabs = "tqs2etabs.cli:main"

@@ -10,10 +10,10 @@ from .diagnostics import Diagnostic
 @dataclass(frozen=True, slots=True)
 class PlanDefinition:
     tag: str                     # nome curto para objetos ETABS (ex.: TIPO1)
-    name: str                    # nome do pavimento no LDF ("Tipo 1")
+    name: str                    # nome da planta no TQS (pasta / EDIFICIO.BDE)
     folder: str
-    ldf_path: str
-    lst_path: str | None = None
+    dat_path: str                # <planta>/EDIFICIO.DAT
+    building_root: str           # pasta do edificio (EDIFICIO.DAT/BDE da raiz)
     is_base: bool = False        # planta de fundacao (so pilares que nascem)
 
 
@@ -25,10 +25,12 @@ class PisoDefinition:
     height: float                # pe-direito (m)
     plan_tag: str
     materials: dict[str, str] = field(default_factory=dict)   # pilares|vigas|lajes -> "C50"
+    name: str | None = None      # nome do story no ETABS ("12-TYP"); None -> "<indice>-<titulo>"
+    tqs_elevation: float | None = None   # cota lida do TQS (a cota adotada vem do acumulado dos PD)
 
     @property
     def story_name(self) -> str:
-        return f"{self.index}-{self.title}"
+        return self.name or f"{self.index}-{self.title}"
 
 
 @dataclass(frozen=True, slots=True)

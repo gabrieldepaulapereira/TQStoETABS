@@ -35,10 +35,8 @@ def test_model_json_roundtrip(ldf_path, lst_path):
     assert data["stories"]["S1"]["elevation"] == 74.77
 
 
-def test_cli(ldf_path, tmp_path, capsys):
-    out = tmp_path / "m.json"
-    rc = main(["analyze", str(ldf_path), "--json", str(out)])
-    assert rc == 0
-    assert out.exists()
-    captured = capsys.readouterr().out
-    assert "Pavimento: 25 - Tipo" in captured
+def test_cli_reads_only_edificio_dat(ldf_path, tmp_path, capsys):
+    """A CLI recebe <pasta do edificio> <planta> e le so o EDIFICIO.DAT/BDE: LDF/LST na pasta nao bastam."""
+    rc = main(["analyze", str(ldf_path.parent), "25 - Tipo", "--json", str(tmp_path / "m.json")])
+    assert rc == 2
+    assert "EDIFICIO.DAT" in capsys.readouterr().err

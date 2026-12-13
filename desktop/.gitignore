@@ -1,0 +1,8 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/motor-dist/*
+!src-tauri/motor-dist/PLACEHOLDER.txt
+src-tauri/gen/
+dev.log
+build.log

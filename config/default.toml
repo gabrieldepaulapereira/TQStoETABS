@@ -15,7 +15,7 @@ trim_wall_stub_max = 0.15      # toco terminal de parede sem no, menor que isto,
 slab_dent_flatten_max = 0.20   # degrau de bordo livre menor que isto e achatado (a laje cresce ate a linha vizinha)
 
 [policy]
-wall_aspect_ratio = 3.0        # pilar retangular com L/B > 3 -> shell
+wall_aspect_ratio = 3.0        # pilar retangular com L/B >= 3 -> shell (toda a prumada)
 polygon_always_wall = true     # pilar poligonal (G) -> shell
 ignore_vertical_offsets = true # DFS de vigas e lajes ignorado (tudo no nivel do piso)
 stair_area_type = "membrane"   # laje 'ESCADA' -> elemento membrane
@@ -28,6 +28,25 @@ absorb_offset_slabs = true     # lajes rebaixadas/balanco entram na laje-mae (se
 simplify_slab_outlines = true  # reentrancias de bordo livre -> contorno reto pelas linhas de apoio + abertura
 openings = "opening"           # "opening" = area OPENING no ETABS; "fill" = so preenche
 
+orthogonalize = true          # viga pouco inclinada vira reta movendo pilar-frame/no (log por elemento; criterio do escritorio)
+ortho_max_angle = 6.0         # graus de desvio de X/Y
+ortho_max_move = 0.40         # m: mover o pilar ate isto e melhor que reduzir a secao
+ortho_flatten_sag = 0.30          # m: viga quase reta (curva muito aberta, flecha ate isto) e endireitada como reta
+axis_snap = true              # vigas/pilares/paredes quase colineares -> eixo comum (decisao no log)
+axis_snap_max = 0.40          # m: distancia transversal maxima para juntar no mesmo eixo
+axis_snap_beams = 0.20        # m: viga x viga em sequencia (dente) no mesmo eixo
+axis_snap_wall_move = 0.25    # m: movimento maximo de parede (mais invasivo que mover pilar)
+axis_snap_gap = 0.60          # m: folga maxima entre corridas de viga em sequencia
+axis_snap_walls = true        # parede pode andar inteira (sem encurtar) para o eixo comum
+masonry_min_density = 0.5    # kN/m2; alvenaria sobre laje: abaixo disso a laje fica so com a permanente padrao
+wall_to_wall_continuous = false   # viga entre 2 paredes perpendiculares: articulada (80% em 10 modelos do escritorio)
+wall_release_if_continuous = true # false: nao articula na parede a viga que cruza outra antes do apoio (piorou: 80% x 82%)
+wall_vertical_divisions = 1       # paredes divididas na altura em n faixas por pavimento: 1 = pe-direito inteiro
+                                  # (escritorio: 10/20 modelos inteiro, 7/20 em 1/3, 3/20 em 1/2)
+slab_max_vertices = 8             # painel de laje ate 8 vertices (curva/complexa); acima divide por reta em X/Y
+slab_inclined_cuts = "support"    # corte inclinado so sobre viga/parede inclinada existente (sem prolongar diagonal)
+opening_min_area = 0.05           # m2: furo de laje menor que isto (passagem de tubo) e ignorado, com log
+merge_triangular_slabs = true     # painel triangular de laje -> fundido com o vizinho que divide um lado (aviso com nomes)
 [grids]
 x_style = "letters"            # A, B, C... (como no modelo de referencia)
 y_style = "numbers"            # 1, 2, 3...
@@ -47,7 +66,8 @@ beam_cardinal_point = 8        # 8 = topo-centro (padrao ETABS), 5 = centroide
 apply_releases = false         # ARE/ARD do TQS (NEEDS_REVIEW) nao viram releases
 assign_piers = true            # paineis de parede recebem PIER com o nome do pilar TQS
 split_walls_at_nodes = true    # divide os paineis nos nos de viga/laje que caem sobre o eixo
-base_restraint = "UX UY UZ RX RY RZ"
+base_restraint = "UX UY UZ"            # rotulado (padrao do escritorio); engastado = "UX UY UZ RX RY RZ"
+english_story_names = true             # "<n>-<ABREV>" em ingles; ver [etabs.story_name_table]
 base_story_name = "BASE"
 grid_system = "G1"
 floor_mesh_max = 1.0
@@ -63,8 +83,18 @@ template_analysis = true       # load patterns, load cases, mass source e opcoes
 template_combos = true         # combinacoes de carga
 origin_at_min_corner = true    # (0,0) no canto inferior esquerdo do perimetro
 bounding_grids = true          # cria grid nos extremos do perimetro (inclui pontas de viga e bordo de laje)
-tf_to_kn = 9.80665
+tf_to_kn = 10.0               # 1 tf = 10 kN (convencao do TQS e do escritorio)
 pattern_dead_extra = "SDL"     # padrao de carga permanente adicional (Super Dead)
 pattern_live = "RLIVE"         # padrao de carga acidental de uso (Reducible Live, convencao do escritorio)
 pattern_live_type = "Reducible Live"
 mass_live_factor = 0.25
+office_modifiers = true       # modificadores de secao do escritorio (vigas I22/I33, lajes f/m, -CR, membrana)
+beam_i2_mod = 0.5             # NT, CNA, GT e NF usam 1,0
+beam_i3_mod = 0.5
+slab_fm_mod = 0.5
+membrane_mod = 0.1
+diaphragm = "SRD"             # diafragma semirrigido em todas as lajes ("" = nenhum)
+pattern_live_nr = "LIVE"      # acidental >= live_nr_min (areas comuns) -> Live nao redutivel (NT, GPB)
+live_nr_min = 2.5             # kN/m2
+pattern_facade = "FACADE"     # carga linear em viga de borda -> padrao de fachada ("" = fica no SDL)
+facade_probe = 1.5            # m: sem laje a esta distancia de um lado da viga = fachada

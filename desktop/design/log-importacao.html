@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Log de importação — Edifício Teste</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --accent:#3E7BFA; --accent-weak:rgba(62,123,250,.14);
+    --teal:#2AA794; --warn:#D6A041; --err:#DF5C6E; --r:3px;
+  }
+  html[data-theme="dark"]{
+    --bg:#070C14; --surf:#0F1826; --surf2:#0B131F; --strip:#141F2F;
+    --line:rgba(146,166,196,.14); --line2:rgba(146,166,196,.24);
+    --text:#D8E1ED; --text2:#8A98AB; --text3:#5A6678;
+    --e-node:#C2C9D3; --e-col:#1FD24C; --e-beam:#F2D13B; --e-wall:#F0463E; --e-slab:#9AA3AE; --e-open:#E9EEF5; --e-load:#E8863C;
+  }
+  html[data-theme="light"]{
+    --bg:#EEF1F6; --surf:#FFFFFF; --surf2:#F6F8FB; --strip:#E8EDF4;
+    --line:rgba(30,45,70,.12); --line2:rgba(30,45,70,.22);
+    --text:#1C2634; --text2:#56657A; --text3:#8995A6;
+    --e-node:#5A6676; --e-col:#39539F; --e-beam:#39539F; --e-wall:#DE2626; --e-slab:#B7BEC9; --e-open:#1A2230; --e-load:#C0531F;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{background:var(--bg);color:var(--text);font-family:"IBM Plex Sans",system-ui,sans-serif;font-size:13.5px;
+    -webkit-font-smoothing:antialiased;line-height:1.5}
+  .mono{font-family:"IBM Plex Mono",monospace;font-variant-numeric:tabular-nums}
+  .wrap{max-width:1040px;margin:0 auto;padding:26px 22px 60px}
+
+  .top{display:flex;align-items:flex-start;gap:16px;border-bottom:1px solid var(--line2);padding-bottom:18px}
+  .top .mk{width:34px;height:34px;border:1px solid var(--line2);position:relative;flex:none;border-radius:var(--r)}
+  .top .mk::before,.top .mk::after{content:"";position:absolute;top:7px;bottom:7px;width:3px}
+  .top .mk::before{left:11px;background:var(--accent)}.top .mk::after{left:19px;background:var(--teal)}
+  .top h1{margin:0;font-size:19px;font-weight:600;letter-spacing:-.01em}
+  .top .sub{color:var(--text2);font-size:12.5px;margin-top:2px}
+  .top .right{margin-left:auto;display:flex;align-items:center;gap:10px}
+  .status{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--warn);color:var(--warn);
+    border-radius:var(--r);padding:5px 10px;font-size:12px;font-weight:500}
+  .status.ok{border-color:var(--teal);color:var(--teal)}
+  .status i{width:7px;height:7px;border-radius:50%;background:currentColor}
+  .tgl{border:1px solid var(--line2);background:var(--surf);color:var(--text2);border-radius:var(--r);
+    height:32px;padding:0 12px;font:inherit;font-size:12.5px;cursor:pointer;display:inline-flex;align-items:center;gap:7px}
+
+  .meta{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--line);border:1px solid var(--line);margin-top:18px}
+  .meta div{background:var(--surf2);padding:9px 13px}
+  .meta .k{font-size:10.5px;letter-spacing:.1em;color:var(--text3);text-transform:uppercase}
+  .meta .v{font-size:13px;margin-top:2px}
+
+  h2{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--text3);font-weight:600;
+    margin:30px 0 12px;display:flex;align-items:center;gap:10px}
+  h2::after{content:"";flex:1;height:1px;background:var(--line)}
+
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--line);border:1px solid var(--line)}
+  .kpi{background:var(--surf);padding:13px 14px;display:flex;align-items:center;gap:11px}
+  .kpi .sw{width:12px;height:12px;border-radius:2px;flex:none}
+  .kpi .n{font-size:20px;font-weight:600;letter-spacing:-.01em}
+  .kpi .t{font-size:11.5px;color:var(--text2);margin-top:1px}
+  .kpi .col{min-width:0}
+
+  .sevbar{display:flex;height:8px;border:1px solid var(--line);border-radius:2px;overflow:hidden;margin-bottom:10px}
+  .sevcounts{display:flex;gap:18px;font-size:12.5px;color:var(--text2)}
+  .sevcounts span{display:flex;align-items:center;gap:7px}
+  .sevcounts i{width:9px;height:9px;border-radius:2px;display:block}
+
+  .filters{display:flex;gap:7px;margin:0 0 12px}
+  .fchip{border:1px solid var(--line2);background:var(--surf);color:var(--text2);border-radius:20px;
+    padding:4px 12px;font-size:12px;cursor:pointer}
+  .fchip.on{background:var(--accent-weak);border-color:var(--accent);color:var(--text)}
+
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  thead th{text-align:left;font-weight:500;color:var(--text3);font-size:11px;letter-spacing:.08em;text-transform:uppercase;
+    padding:8px 10px;border-bottom:1px solid var(--line2)}
+  tbody td{padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  tbody tr:hover{background:var(--surf2)}
+  .sev{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+  .sev i{width:8px;height:8px;border-radius:2px;display:block}
+  .sev.warn i{background:var(--warn)}.sev.info i{background:var(--text3)}.sev.err i{background:var(--err)}
+  .code{color:var(--text);font-weight:500}
+  td .loc{color:var(--text2)}
+  .ba{color:var(--text2)}.ba b{color:var(--text);font-weight:500}
+
+  .approve{margin-top:28px;border:1px solid var(--line2);background:var(--surf);border-radius:var(--r);
+    padding:16px 18px;display:flex;align-items:center;gap:16px}
+  .approve .txt{font-size:12.5px;color:var(--text2);max-width:520px}
+  .approve .txt b{color:var(--text);font-weight:600}
+  .approve .btns{margin-left:auto;display:flex;gap:9px}
+  .btn{border:1px solid var(--line2);background:var(--surf2);color:var(--text);font:inherit;font-weight:500;
+    font-size:12.5px;padding:9px 15px;border-radius:var(--r);cursor:pointer}
+  .btn.pri{background:var(--accent);border-color:var(--accent);color:#061022;font-weight:600}
+  .foot{margin-top:26px;color:var(--text3);font-size:11.5px;text-align:center}
+  .palnote{font-size:11.5px;color:var(--text3);margin-top:8px}
+  .detailbtn{border:1px solid var(--line2);background:var(--surf);color:var(--text2);border-radius:var(--r);
+    padding:4px 9px;font:inherit;font-size:11.5px;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:5px}
+  .detailbtn:hover{border-color:var(--accent);color:var(--text)}
+  .modal{position:fixed;inset:0;background:rgba(2,8,18,.62);display:none;align-items:center;justify-content:center;z-index:50;padding:24px}
+  .modal.on{display:flex}
+  .modal-card{background:var(--surf);border:1px solid var(--line2);border-radius:6px;width:620px;max-width:100%;overflow:hidden}
+  .modal-hd{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line)}
+  .modal-hd .mt{font-size:14px;font-weight:600}
+  .modal-hd .ms{font-size:11.5px;color:var(--text2);margin-top:2px}
+  .xbtn{border:1px solid var(--line2);background:var(--surf2);color:var(--text2);border-radius:var(--r);width:28px;height:28px;cursor:pointer;flex:none;font-size:13px}
+  .figsvg{display:block;width:100%;height:270px;background:var(--surf2)}
+  .leg{display:flex;gap:18px;padding:10px 16px;border-top:1px solid var(--line);font-size:11.5px;color:var(--text2)}
+  .leg span{display:flex;align-items:center;gap:7px}
+  .leg i{width:22px;height:0;display:block}
+  .leg i.dash{border-top:2px dashed var(--text3)}
+  .leg i.solid{border-top:3px solid var(--accent)}
+  .leg i.del{border-top:2px dashed var(--err)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="top">
+    <span class="mk"></span>
+    <div>
+      <h1>Log de importação — Edifício Teste</h1>
+      <div class="sub mono">TQS → ETABS · gerado 13/12/2026 15:42 · motor v0.1.0 · núcleo 2.4.0 · alvo ETABS 23.3.1</div>
+    </div>
+    <div class="right">
+      <span class="status" id="status"><i></i>Aguardando aprovação</span>
+      <button class="tgl" id="tgl" onclick="toggleTheme()">◐&nbsp;Tema</button>
+    </div>
+  </div>
+
+  <div class="meta">
+    <div><div class="k">Fontes</div><div class="v mono">4 LDF · 1 LST · TABCAR.DAT</div></div>
+    <div><div class="k">Pavimentos</div><div class="v mono">8 (+0.00 → +24.60)</div></div>
+    <div><div class="k">Plantas</div><div class="v mono">4 tipos</div></div>
+    <div><div class="k">Unidades</div><div class="v mono">kN · m</div></div>
+  </div>
+
+  <h2>Elementos importados / a criar no ETABS</h2>
+  <div class="kpis">
+    <div class="kpi"><span class="sw" style="background:var(--e-node)"></span><div class="col"><div class="n">60</div><div class="t">Pontos (nós)</div></div></div>
+    <div class="kpi"><span class="sw" style="background:var(--e-col)"></span><div class="col"><div class="n">34</div><div class="t">Pilares · frame</div></div></div>
+    <div class="kpi"><span class="sw" style="background:var(--e-beam)"></span><div class="col"><div class="n">61</div><div class="t">Vigas · frame</div></div></div>
+    <div class="kpi"><span class="sw" style="background:var(--e-wall)"></span><div class="col"><div class="n">16</div><div class="t">Paredes · piers</div></div></div>
+    <div class="kpi"><span class="sw" style="background:var(--e-slab)"></span><div class="col"><div class="n">9</div><div class="t">Lajes · shell</div></div></div>
+    <div class="kpi"><span class="sw" style="background:var(--e-open)"></span><div class="col"><div class="n">3</div><div class="t">Aberturas</div></div></div>
+    <div class="kpi"><span class="sw" style="background:var(--e-load)"></span><div class="col"><div class="n">142</div><div class="t">Cargas</div></div></div>
+    <div class="kpi"><span class="sw" style="background:var(--text3)"></span><div class="col"><div class="n">8</div><div class="t">Diafragmas</div></div></div>
+  </div>
+  <div class="palnote">Paleta = cores do ETABS (Set Display Colors), por tema. Dark: pilar verde · viga amarelo · parede vermelho · laje cinza · abertura branco. Light: pilar/viga azul · parede vermelho · laje cinza · abertura preto. Nós e cargas usam cores próprias (fora do diálogo do ETABS).</div>
+
+  <h2>Diagnósticos</h2>
+  <div class="sevbar" title="0 erros · 6 avisos · 14 infos">
+    <div style="flex:6;background:var(--warn)"></div><div style="flex:14;background:var(--text3)"></div>
+  </div>
+  <div class="sevcounts">
+    <span><i style="background:var(--err)"></i>0 erros</span>
+    <span><i style="background:var(--warn)"></i>6 avisos</span>
+    <span><i style="background:var(--text3)"></i>14 infos</span>
+  </div>
+
+  <h2>Ajustes de modelagem feitos pelo conversor</h2>
+  <div class="filters">
+    <span class="fchip on">Todos (20)</span><span class="fchip">Avisos (6)</span><span class="fchip">Geometria</span>
+    <span class="fchip">Lajes</span><span class="fchip">Cargas</span>
+  </div>
+  <table>
+    <thead><tr><th style="width:92px">Severidade</th><th style="width:190px">Código</th><th>Ajuste</th><th style="width:230px">Local · TQS → ETABS</th><th style="width:120px"></th></tr></thead>
+    <tbody>
+      <tr><td><span class="sev warn"><i></i>Aviso</span></td><td class="mono code">EXP-W-SLAB-SPIKE</td>
+        <td>Bico removido do contorno da laje <span class="ba">(área &lt; 2%)</span>.</td><td class="loc mono">5·Tipo · L4 → F5-S20-C30</td></tr>
+      <tr><td><span class="sev warn"><i></i>Aviso</span></td><td class="mono code">EXP-W-SLAB-SPIKE</td>
+        <td>Bico removido do contorno da laje.</td><td class="loc mono">Térreo · L2 → F1-S25-C30</td></tr>
+      <tr><td><span class="sev info"><i></i>Info</span></td><td class="mono code">AXIS-I-LINE</td>
+        <td>Viga trazida ao eixo comum do pilar. <span class="ba">0.18 m</span></td><td class="loc mono">5·Tipo · V7 → P12</td></tr>
+      <tr><td><span class="sev info"><i></i>Info</span></td><td class="mono code">PRU-I-COLUMN-MOVED</td>
+        <td>Pilar movido na prumada (maioria dos pisos). <span class="ba">0.22 m</span></td><td class="loc mono">Prumada · P9</td></tr>
+      <tr><td><span class="sev info"><i></i>Info</span></td><td class="mono code">ORTHO-I-FLAT-BEAM</td>
+        <td>Viga quase reta endireitada. <span class="ba">flecha 0.12 m</span></td><td class="loc mono">3·1º Andar · V12</td></tr>
+      <tr><td><span class="sev info"><i></i>Info</span></td><td class="mono code">EXP-I-BRACE-MERGED</td>
+        <td>Diagonais PSUP/PINF unidas em parede <span class="ba">-CR</span>.</td><td class="loc mono">6·Tipo · V3+V4 → W60-C70-CR</td></tr>
+      <tr><td><span class="sev warn"><i></i>Aviso</span></td><td class="mono code">EXP-W-COLUMN-TO-PIER</td>
+        <td>Pilar alongado vira pier <span class="ba">(L/B &gt; 3)</span>.</td><td class="loc mono">Térreo · P1 → P1 (pier)</td></tr>
+      <tr><td><span class="sev info"><i></i>Info</span></td><td class="mono code">EXP-I-LOAD-DM</td>
+        <td>Alvenaria em borda livre → viga fictícia <span class="ba">DM 20×20</span> em FACADE.</td><td class="loc mono">5·Tipo · L4 (borda) → DM</td></tr>
+      <tr><td><span class="sev info"><i></i>Info</span></td><td class="mono code">EXP-I-LOAD-AVG</td>
+        <td>Alvenaria interna diluída na média do pavimento.</td><td class="loc mono">5·Tipo · lajes ≥ 0.5 kN/m²</td></tr>
+      <tr><td><span class="sev warn"><i></i>Aviso</span></td><td class="mono code">AXES-W-APPROX</td>
+        <td>Parede poligonal aproximada por retângulo equivalente.</td><td class="loc mono">2·Mezanino · PAR3</td></tr>
+    </tbody>
+  </table>
+
+  <div class="approve">
+    <div class="txt"><b>Revise os ajustes acima.</b> Ao aprovar, o modelo segue para a exportação do E2K. Os ajustes ficam registrados neste log para avaliação posterior.</div>
+    <div class="btns">
+      <button class="btn" onclick="downloadLog()">Baixar HTML</button>
+      <button class="btn" onclick="window.print()">Imprimir / PDF</button>
+      <button class="btn pri" onclick="approve()">Aprovar importação</button>
+    </div>
+  </div>
+
+  <div class="foot mono">Tqs2Etabs · log de importação · Edifício Teste · rev. 3</div>
+</div>
+
+<div class="modal" id="modal" onclick="if(event.target===this)closeFig()">
+  <div class="modal-card">
+    <div class="modal-hd">
+      <div><div class="mt" id="figTitle"></div><div class="ms mono" id="figCode"></div></div>
+      <button class="xbtn" onclick="closeFig()" aria-label="Fechar">✕</button>
+    </div>
+    <svg class="figsvg" id="figsvg" viewBox="0 0 380 240" preserveAspectRatio="xMidYMid meet"></svg>
+    <div class="leg"><span><i class="dash"></i>Antes (tracejado)</span><span><i class="solid"></i>Depois</span><span><i class="del"></i>Removido</span></div>
+  </div>
+</div>
+
+<script>
+  function toggleTheme(){
+    const r=document.documentElement;
+    r.setAttribute('data-theme', r.getAttribute('data-theme')==='dark'?'light':'dark');
+  }
+  function approve(){
+    const s=document.getElementById('status');
+    s.className='status ok';
+    const d=new Date().toLocaleString('pt-BR');
+    s.innerHTML='<i></i>Aprovado — '+d;
+  }
+  function downloadLog(){
+    const blob=new Blob([document.documentElement.outerHTML],{type:'text/html'});
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+    a.download='log-importacao-edificio-teste.html';a.click();
+  }
+
+  // ---- Ver detalhes: antes (tracejado) x depois (solido, cores ETABS) ----
+  const FIG = {
+    'EXP-W-SLAB-SPIKE':'slab','AXIS-I-LINE':'axis','ORTHO-I-FLAT-BEAM':'ortho',
+    'PRU-I-COLUMN-MOVED':'prumada','EXP-I-BRACE-MERGED':'brace','EXP-W-COLUMN-TO-PIER':'pier',
+    'EXP-I-LOAD-DM':'load','EXP-I-LOAD-AVG':'load','AXES-W-APPROX':'approx'
+  };
+  const TITLES = {
+    slab:'Bico de laje removido', axis:'Viga alinhada ao eixo do pilar', ortho:'Viga retificada (ortogonal)',
+    prumada:'Pilar movido para a prumada', brace:'Diagonais viraram parede (-CR)', pier:'Pilar modelado como pier (shell)',
+    load:'Viga DM na borda livre (carga)', approx:'Parede aproximada por retângulo', generic:'Ajuste de modelagem'
+  };
+  const T = 'font-family="IBM Plex Mono,monospace" font-size="11"';
+  const DEFS = '<defs>'
+    +'<pattern id="mg" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="var(--line)" stroke-width="1"/></pattern>'
+    +'<pattern id="mh" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="7" stroke="var(--e-wall)" stroke-width="1.5" opacity=".55"/></pattern>'
+    +'</defs><rect width="380" height="240" fill="url(#mg)"/>';
+  const SHAPES = {
+    slab:
+      '<path d="M70 86 H300 V186 H70 Z" fill="rgba(154,163,174,.07)" stroke="var(--e-slab)" stroke-width="2"/>'
+      +'<path d="M150 86 L186 48 L222 86 Z" fill="url(#mh)" stroke="var(--err)" stroke-width="1.3" stroke-dasharray="4 3"/>'
+      +'<text x="186" y="40" fill="var(--err)" text-anchor="middle" '+T+'>removido (bico)</text>'
+      +'<text x="186" y="142" fill="var(--text2)" text-anchor="middle" '+T+'>laje (depois)</text>',
+    axis:
+      '<line x1="55" y1="130" x2="325" y2="130" stroke="var(--text3)" stroke-width="2" stroke-dasharray="6 4"/>'
+      +'<text x="58" y="123" fill="var(--text3)" '+T+'>viga (antes)</text>'
+      +'<line x1="55" y1="158" x2="325" y2="158" stroke="var(--e-beam)" stroke-width="3.5"/>'
+      +'<text x="58" y="180" fill="var(--e-beam)" '+T+'>viga (depois)</text>'
+      +'<rect x="178" y="148" width="20" height="20" fill="rgba(31,210,76,.18)" stroke="var(--e-col)" stroke-width="2"/>'
+      +'<text x="188" y="206" fill="var(--e-col)" text-anchor="middle" '+T+'>pilar P12 (eixo)</text>'
+      +'<line x1="300" y1="130" x2="300" y2="158" stroke="var(--accent)" stroke-width="1.2"/>'
+      +'<text x="306" y="147" fill="var(--accent)" '+T+'>0,18 m</text>',
+    ortho:
+      '<rect x="46" y="140" width="18" height="18" fill="rgba(31,210,76,.18)" stroke="var(--e-col)" stroke-width="1.6"/>'
+      +'<rect x="316" y="140" width="18" height="18" fill="rgba(31,210,76,.18)" stroke="var(--e-col)" stroke-width="1.6"/>'
+      +'<polyline points="55,149 190,172 325,149" fill="none" stroke="var(--text3)" stroke-width="2" stroke-dasharray="6 4"/>'
+      +'<text x="190" y="196" fill="var(--text3)" text-anchor="middle" '+T+'>eixo quebrado (antes)</text>'
+      +'<line x1="55" y1="149" x2="325" y2="149" stroke="var(--e-beam)" stroke-width="3.5"/>'
+      +'<text x="190" y="128" fill="var(--e-beam)" text-anchor="middle" '+T+'>viga retificada (depois)</text>',
+    prumada:
+      '<rect x="104" y="104" width="28" height="28" fill="none" stroke="var(--text3)" stroke-width="1.8" stroke-dasharray="6 4"/>'
+      +'<text x="118" y="150" fill="var(--text3)" text-anchor="middle" '+T+'>antes</text>'
+      +'<rect x="210" y="104" width="28" height="28" fill="rgba(31,210,76,.18)" stroke="var(--e-col)" stroke-width="2"/>'
+      +'<text x="224" y="150" fill="var(--e-col)" text-anchor="middle" '+T+'>P9 (prumada)</text>'
+      +'<line x1="132" y1="118" x2="206" y2="118" stroke="var(--accent)" stroke-width="1.2"/>'
+      +'<path d="M210 118 l-7 -4 v8 z" fill="var(--accent)"/>'
+      +'<text x="171" y="110" fill="var(--accent)" text-anchor="middle" '+T+'>0,22 m</text>',
+    brace:
+      '<rect x="40" y="78" width="130" height="104" fill="none" stroke="var(--e-beam)" stroke-width="1.5"/>'
+      +'<line x1="40" y1="78" x2="170" y2="182" stroke="var(--text3)" stroke-width="1.8" stroke-dasharray="6 4"/>'
+      +'<line x1="170" y1="78" x2="40" y2="182" stroke="var(--text3)" stroke-width="1.8" stroke-dasharray="6 4"/>'
+      +'<text x="105" y="202" fill="var(--text3)" text-anchor="middle" '+T+'>diagonais (antes)</text>'
+      +'<text x="190" y="135" fill="var(--text2)" text-anchor="middle" font-size="16">&#8594;</text>'
+      +'<rect x="210" y="78" width="130" height="104" fill="url(#mh)" stroke="var(--e-wall)" stroke-width="2"/>'
+      +'<text x="275" y="202" fill="var(--e-wall)" text-anchor="middle" '+T+'>parede -CR (depois)</text>',
+    pier:
+      '<rect x="92" y="108" width="24" height="24" fill="none" stroke="var(--text3)" stroke-width="1.8" stroke-dasharray="6 4"/>'
+      +'<text x="104" y="150" fill="var(--text3)" text-anchor="middle" '+T+'>pilar-frame (antes)</text>'
+      +'<text x="190" y="128" fill="var(--text2)" text-anchor="middle" font-size="16">&#8594;</text>'
+      +'<rect x="238" y="96" width="24" height="60" fill="url(#mh)" stroke="var(--e-wall)" stroke-width="2"/>'
+      +'<text x="250" y="172" fill="var(--e-wall)" text-anchor="middle" '+T+'>pier-shell (depois)</text>',
+    load:
+      '<line x1="60" y1="108" x2="320" y2="108" stroke="var(--text3)" stroke-width="1.8" stroke-dasharray="6 4"/>'
+      +'<text x="190" y="98" fill="var(--text3)" text-anchor="middle" '+T+'>borda livre da laje (antes)</text>'
+      +'<path d="M95 118 V136 M91 131 L95 137 L99 131 M145 118 V136 M141 131 L145 137 L149 131 M195 118 V136 M191 131 L195 137 L199 131 M245 118 V136 M241 131 L245 137 L249 131 M295 118 V136 M291 131 L295 137 L299 131" stroke="var(--e-load)" stroke-width="1.4" fill="none"/>'
+      +'<rect x="60" y="138" width="260" height="10" fill="rgba(232,134,60,.22)" stroke="var(--e-load)" stroke-width="1.6"/>'
+      +'<text x="190" y="170" fill="var(--e-load)" text-anchor="middle" '+T+'>viga DM 20&#215;20 &#183; carga de fachada (depois)</text>',
+    approx:
+      '<polygon points="60,90 150,78 160,170 70,182" fill="none" stroke="var(--text3)" stroke-width="1.8" stroke-dasharray="6 4"/>'
+      +'<text x="110" y="202" fill="var(--text3)" text-anchor="middle" '+T+'>contorno real (antes)</text>'
+      +'<text x="190" y="135" fill="var(--text2)" text-anchor="middle" font-size="16">&#8594;</text>'
+      +'<rect x="238" y="82" width="70" height="98" fill="url(#mh)" stroke="var(--e-wall)" stroke-width="2"/>'
+      +'<text x="273" y="202" fill="var(--e-wall)" text-anchor="middle" '+T+'>ret&#226;ngulo equiv. (depois)</text>',
+    generic:
+      '<rect x="66" y="86" width="108" height="92" fill="none" stroke="var(--text3)" stroke-width="1.8" stroke-dasharray="6 4"/>'
+      +'<text x="120" y="200" fill="var(--text3)" text-anchor="middle" '+T+'>antes</text>'
+      +'<text x="190" y="138" fill="var(--text2)" text-anchor="middle" font-size="16">&#8594;</text>'
+      +'<rect x="206" y="86" width="108" height="92" fill="rgba(62,123,250,.1)" stroke="var(--accent)" stroke-width="2"/>'
+      +'<text x="260" y="200" fill="var(--accent)" text-anchor="middle" '+T+'>depois</text>'
+  };
+  function figSVG(kind){ return DEFS + (SHAPES[kind] || SHAPES.generic); }
+  function openFig(kind, code, loc){
+    document.getElementById('figTitle').textContent = TITLES[kind] || TITLES.generic;
+    document.getElementById('figCode').textContent = code + (loc ? ' · ' + loc : '');
+    document.getElementById('figsvg').innerHTML = figSVG(kind);
+    document.getElementById('modal').classList.add('on');
+  }
+  function closeFig(){ document.getElementById('modal').classList.remove('on'); }
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeFig(); });
+  function buildDetails(){
+    document.querySelectorAll('tbody tr').forEach(tr => {
+      const codeEl = tr.querySelector('td.code');
+      if (!codeEl) return;
+      const code = codeEl.textContent.trim();
+      const kind = FIG[code] || 'generic';
+      const locEl = tr.querySelector('td.loc');
+      const loc = locEl ? locEl.textContent.trim() : '';
+      let btn = tr.querySelector('.detailbtn');
+      if (!btn) {
+        const td = document.createElement('td');
+        btn = document.createElement('button');
+        btn.className = 'detailbtn';
+        btn.innerHTML = '&#8599; Ver detalhes';
+        td.appendChild(btn);
+        tr.appendChild(td);
+      }
+      btn.onclick = () => openFig(kind, code, loc);
+    });
+  }
+  buildDetails();
+</script>
+</body>
+</html>

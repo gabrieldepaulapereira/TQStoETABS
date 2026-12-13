@@ -191,11 +191,21 @@ def test_end_extension_to_wall_axis_and_frame_centroid():
 
 
 def test_end_extension_exceeding_max_is_error_not_correction():
+    """No 30 cm FORA da face da parede (BASE v=-30): extensao 0,45 > max 0,10 -> erro, nao corrige."""
     cfg = Config(tolerances=Tolerances(max_end_extension=0.10))
-    res = run_engine(_model(LDF_EXTEND, cfg), cfg)
+    res = run_engine(_model(LDF_EXTEND.replace("P1 R 300/30 ANG 90 BASE 150,0", "P1 R 300/30 ANG 90 BASE 150,-30"), cfg), cfg)
     assert res.has_errors
     assert "ALIGN-E-EXTENSION-EXCEEDS-MAX" in _codes(res, Level.ERROR)
     assert res.model.node("N1").x == pytest.approx(0.15)   # nao movido
+
+
+def test_end_extension_inside_column_ignores_max():
+    """No na face do pilar: a extensao ate o eixo fica dentro do pilar -> sempre corrigida (viga no eixo),
+    mesmo acima de max_end_extension (pilares grandes/circulares)."""
+    cfg = Config(tolerances=Tolerances(max_end_extension=0.10))
+    res = run_engine(_model(LDF_EXTEND, cfg), cfg)
+    assert "ALIGN-E-EXTENSION-EXCEEDS-MAX" not in _codes(res, Level.ERROR)
+    assert res.model.node("N1").x == pytest.approx(0.0)
 
 
 LDF_ECCENTRIC = """\
@@ -216,9 +226,14 @@ FIM
 
 def test_frame_column_eccentric_beam_warns():
     """Viga a 10 cm do centroide do pilar-frame: aviso de junta nao conectada, sem correcao."""
-    res = run_engine(_model(LDF_ECCENTRIC), Config())
+    cfg = Config(policy=ModelingPolicy(axis_snap=False))
+    res = run_engine(_model(LDF_ECCENTRIC, cfg), cfg)
     assert "ALIGN-W-ECCENTRIC" in _codes(res, Level.WARNING)
     assert res.model.node("N1").y == pytest.approx(1.6)
+    # com o eixo comum (padrao do escritorio) a viga vai para o eixo do pilar, com log
+    res = run_engine(_model(LDF_ECCENTRIC), Config())
+    assert res.model.node("N1").y == pytest.approx(1.5)
+    assert any(c.rule == "office-common-axis" for c in res.model.changes)
 
 
 LDF_MERGE = """\
@@ -398,7 +413,7 @@ def test_wall_end_snap_moves_beam_line():
     assert res.step("snap_beams_to_wall_ends").stats["beams_moved"] >= 1
     assert m.node("N1").y == 3.0 and m.node("N2").y == 3.0           # linha da V1 na ponta de P1 (y = 3,00)
     assert any(c.rule.endswith("wall-end-snap") for c in m.changes)
-    cfg = Config(tolerances=Tolerances(wall_end_snap=0.05))
+    cfg = Config(tolerances=Tolerances(wall_end_snap=0.05), policy=ModelingPolicy(axis_snap=False))
     res2 = run_engine(_model(text, cfg), cfg)
     assert res2.model.node("N1").y == 2.91
 
@@ -419,3 +434,51 @@ def test_column_axis_continuity_between_stories():
     assert any(c.rule == "column-axis-continuity" for c in res.model.changes)
     # sem referencia: nada muda
     assert align_columns_to_reference(upper, {}, Config()).stats["shifted"] == 0
+
+
+def _collapse_model(stub_cm: float):
+    """V1 (P1->no 2) + V2 curta (no 2 -> no 3, stub_cm no TQS) + V3 (no 3 -> P2); o no 3 e levado ate o no 2, como
+    faz o alinhamento de pilar/parede/eixo, e a fusao de nos deixa V2 com as duas pontas no mesmo no."""
+    from dataclasses import replace as _replace
+    ldf = f"""\
+GEOMETRIA
+ 1 0,0
+ 2 250,0
+ 3 {250 + stub_cm},0
+ 4 {500 + stub_cm},0
+ V1 EIXO 1P1 2N
+ V2 EIXO 2N 3N
+ V3 EIXO 3N 4P2
+ P1 1 CON
+ P2 4 CON
+FIM
+DIMENSOES
+ V1 S1 20/50 VOL 1 1
+ V2 S1 20/50 VOL 1 1
+ V3 S1 20/50 VOL 1 1
+ P1 R 40/40 ANG 0 BASE 20,20 FCK 'C30'
+ P2 R 40/40 ANG 0 BASE 20,20 FCK 'C30'
+FIM
+"""
+    m = _model(ldf)
+    n2 = m.nodes["N2"]
+    nodes = dict(m.nodes)
+    nodes["N3"] = _replace(m.nodes["N3"], x=n2.x, y=n2.y)
+    return _replace(m, nodes=nodes)
+
+
+def test_short_beam_collapsed_by_alignment_is_info_not_error():
+    from tqs2etabs.geometry_engine.connectivity import merge_nodes
+    res = merge_nodes(_collapse_model(22), Config())          # toco de 22 cm (EX_CENTRAL MEZANINO V57)
+    codes = {d.code: d for d in res.diagnostics}
+    assert "MERGE-E-BEAM-COLLAPSED" not in codes
+    assert codes["MERGE-I-BEAM-COLLAPSED"].level == Level.INFO and "0.22 m" in codes["MERGE-I-BEAM-COLLAPSED"].message
+    assert len(res.model.beams["V2"].axis) == 1
+    assert res.model.beams["V1"].axis[-1] == res.model.beams["V3"].axis[0]   # ligacao pelo no comum
+
+
+def test_long_beam_collapsed_is_still_an_error():
+    from tqs2etabs.geometry_engine.connectivity import merge_nodes
+    res = merge_nodes(_collapse_model(150), Config())         # 1,50 m sumindo = perda real
+    errs = [d for d in res.diagnostics if d.code == "MERGE-E-BEAM-COLLAPSED"]
+    assert errs and errs[0].level == Level.ERROR and "1.50 m" in errs[0].message

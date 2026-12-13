@@ -78,6 +78,31 @@ class PolygonSection:
     outline: Polygon
 
 
+CIRCLE_SIDES = 24
+
+
+@dataclass(frozen=True, slots=True)
+class CircleSection:
+    """Pilar circular (TQS 'C <diametro>')."""
+    diameter: float
+    center: Point
+
+    @property
+    def polygon(self) -> Polygon:
+        import math
+        r = self.diameter / 2
+        return tuple(Point(self.center.x + r * math.cos(2 * math.pi * k / CIRCLE_SIDES),
+                           self.center.y + r * math.sin(2 * math.pi * k / CIRCLE_SIDES)) for k in range(CIRCLE_SIDES))
+
+    @property
+    def outline(self) -> Polygon:
+        return self.polygon
+
+    @property
+    def aspect_ratio(self) -> float:
+        return 1.0
+
+
 @dataclass(frozen=True, slots=True)
 class AxisSegment:
     """Linha media de uma lamina de parede (ou linha de eixo de pilar-frame)."""
@@ -105,7 +130,7 @@ class Column:
     id: str
     name: str
     story_id: str
-    section: RectSection | PolygonSection
+    section: RectSection | PolygonSection | CircleSection
     reference_node_id: str
     kind_hint: ColumnKind
     laminas: tuple[Polygon, ...] = ()
@@ -120,7 +145,7 @@ class Column:
 
     @property
     def outline(self) -> Polygon:
-        return self.section.polygon if isinstance(self.section, RectSection) else self.section.outline
+        return self.section.polygon if isinstance(self.section, (RectSection, CircleSection)) else self.section.outline
 
     @property
     def area(self) -> float:

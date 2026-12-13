@@ -49,6 +49,7 @@ class EFrameSection:
     depth: float           # D (m)
     width: float           # B (m)
     kind: str              # Beam | Column
+    shape: str = "Concrete Rectangular"     # ou "Concrete Circle" (D = diametro)
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +68,7 @@ class EPoint:
     y: float
     source_node: str | None        # "<plan>:<no>" do primeiro uso (None = ponto auxiliar)
     stories: tuple[str, ...] = ()  # pavimentos em que o ponto e usado (POINTASSIGN)
+    dz: float = 0.0                # distancia ABAIXO do nivel do pavimento (divisao vertical de paredes)
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,6 +106,7 @@ class EArea:
     points: tuple[str, ...]
     assignments: tuple[EAssign, ...]
     source: str = ""
+    flags: tuple[int, ...] | None = None   # por vertice: 1 = no pavimento de baixo (None: PANEL "1 1 0 0")
 
     @property
     def story(self) -> str:
@@ -142,6 +145,8 @@ class ELineLoad:
     pattern: str
     value: float           # kN/m (gravidade)
     source: str = ""
+    rd_start: float = 0.0  # trecho parcial (distancia relativa): DIP do TQS entre dois nos
+    rd_end: float = 1.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,6 +172,7 @@ class EtabsDescription:
     restraints: tuple[ERestraint, ...]
     piers: tuple[str, ...]
     notes: tuple[str, ...] = ()
+    absorbed: tuple[tuple[str, str, str], ...] = ()   # (laje TQS, painel triangular, area que o recebeu)
     node_to_point: dict[str, str] = field(default_factory=dict)   # "<plan>:<no>" -> ponto (single: "<no>")
     load_patterns: tuple[ELoadPattern, ...] = ()
     area_loads: tuple[EAreaLoad, ...] = ()

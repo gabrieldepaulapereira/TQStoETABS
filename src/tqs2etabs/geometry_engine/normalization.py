@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 
 from ..domain.config import Config
 from ..domain.diagnostics import ChangeRecord, DiagnosticCollector, Source
-from ..domain.elements import AxisSegment, Column, Node, PolygonSection, RectSection
+from ..domain.elements import AxisSegment, CircleSection, Column, Node, PolygonSection, RectSection
 from ..domain.geometry import Point, Polygon
 from ..domain.model import StructuralModel
 from .common import StepResult, fmt, round_to
@@ -55,6 +55,10 @@ def cluster_values(samples: list[tuple[float, bool]], tol: float, decimals: int)
 
 def _column_points(col: Column) -> list[Point]:
     pts: list[Point] = list(col.outline)
+    if isinstance(col.section, CircleSection):
+        pts.append(col.section.center)           # centro (pilar circular transladado pela prumada)
+    if isinstance(col.section, RectSection):
+        pts.append(col.section.polygon[0])
     for l in col.laminas:
         pts.extend(l)
     for s in col.axes:
@@ -120,6 +124,8 @@ def normalize_coordinates(model: StructuralModel, config: Config) -> StepResult:
         if isinstance(sec, RectSection):
             # so a posicao (canto-origem) e normalizada; L e B do pilar ficam exatos
             new_sec = RectSection(sec.length, sec.width, sec.angle_deg, mappt(sec.polygon[0]))
+        elif isinstance(sec, CircleSection):
+            new_sec = CircleSection(sec.diameter, mappt(sec.center))
         else:
             new_sec = PolygonSection(mappoly(sec.outline))
         old_c = col.centroid

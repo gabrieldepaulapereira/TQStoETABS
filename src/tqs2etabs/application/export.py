@@ -28,7 +28,12 @@ class ExportResult:
 def export_e2k(ldf_path: Path | str, lst_path: Path | str | None, output: Path | str | None,
                config: Config | None = None) -> ExportResult:
     config = config or load_config()
-    norm = normalize(ldf_path, lst_path, config)
+    return export_normalized(normalize(ldf_path, lst_path, config), output, config)
+
+
+def export_normalized(norm, output: Path | str | None, config: Config | None = None) -> ExportResult:
+    """E2K de uma planta ja normalizada (normalize_analysis sobre analyze_plan)."""
+    config = config or norm.config
     desc, map_diags = build_description(norm.model, config)
     label = Path(output).name if output else "model.e2k"
     text = write_e2k_text(desc, config.etabs, label)

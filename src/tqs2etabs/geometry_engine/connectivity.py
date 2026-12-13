@@ -18,6 +18,11 @@ def _node_num(nid: str) -> int:
     return int(digits) if digits else 0
 
 
+# trecho/viga ate este comprimento (no TQS) que fica com as duas pontas no mesmo no e absorvido pelo no comum: e o
+# toco entre pilar e parede ou a sobra do corte sobre parede; a soma dos limites de movimento (eixo comum 0,40 m +
+# ortogonalizacao 0,40 m) cobre 0,80 m, entao acima de 1,00 m o colapso e perda real (erro).
+SHORT_COLLAPSE = 1.0
+
 def merge_nodes(model: StructuralModel, config: Config) -> StepResult:
     tol = config.tolerances.node_merge
     diag = DiagnosticCollector()
@@ -57,23 +62,48 @@ def merge_nodes(model: StructuralModel, config: Config) -> StepResult:
     def m(nid: str) -> str:
         return mapping.get(nid, nid)
 
+    def tqs_len(a: str, c: str) -> float:
+        """Comprimento do trecho no TQS (coordenadas originais do LDF; no criado pelo motor: posicao atual)."""
+        def xy(nid):
+            n = model.nodes[nid]
+            raw = n.provenance.raw if n.provenance else {}
+            if "x_cm" in raw and "y_cm" in raw:
+                return raw["x_cm"] / 100.0, raw["y_cm"] / 100.0
+            return n.x, n.y
+        (x1, y1), (x2, y2) = xy(a), xy(c)
+        return ((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5
+
     beams: dict[str, Beam] = {}
     for b in model.beams.values():
         axis: list[str] = []
         segments: list[BeamSegment] = []
+        dropped_len = 0.0
         for k, nid in enumerate(b.axis):
             new = m(nid)
             if axis and axis[-1] == new:
-                diag.warning("MERGE-W-SEGMENT-DROPPED", f"{b.id}: trecho {k} colapsou apos fusao de nos",
-                             Source.ENGINE, refs=(b.id,))
+                L = tqs_len(b.axis[k - 1], nid)
+                dropped_len += L
+                if L <= SHORT_COLLAPSE:
+                    diag.info("MERGE-I-SEGMENT-DROPPED", f"{b.id}: trecho {k} ({L:.2f} m no TQS) ficou com as duas "
+                              "pontas no mesmo no apos o alinhamento; a ligacao segue pelo no comum", Source.ENGINE,
+                              refs=(b.id,))
+                else:
+                    diag.warning("MERGE-W-SEGMENT-DROPPED", f"{b.id}: trecho {k} ({L:.2f} m no TQS) colapsou apos "
+                                 "fusao de nos", Source.ENGINE, refs=(b.id,))
                 continue
             if axis:
                 seg = b.segments[k - 1]
                 segments.append(replace(seg, start_node_id=axis[-1], end_node_id=new))
             axis.append(new)
         if len(axis) < 2:
-            diag.error("MERGE-E-BEAM-COLLAPSED", f"{b.id}: eixo com menos de 2 nos apos fusao", Source.ENGINE,
-                       refs=(b.id,))
+            if dropped_len <= SHORT_COLLAPSE:
+                # viga curta (toco entre pilar e parede, sobra do corte sobre parede): as pontas viraram o mesmo no
+                diag.info("MERGE-I-BEAM-COLLAPSED", f"{b.id}: viga curta ({dropped_len:.2f} m no TQS) com as duas pontas "
+                          "no mesmo no apos o alinhamento - nao vai para o ETABS; a ligacao segue pelo no comum",
+                          Source.ENGINE, refs=(b.id,))
+            else:
+                diag.error("MERGE-E-BEAM-COLLAPSED", f"{b.id}: eixo com menos de 2 nos apos fusao "
+                           f"({dropped_len:.2f} m no TQS)", Source.ENGINE, refs=(b.id,))
         seen = set()
         supports = []
         for s in b.supports:

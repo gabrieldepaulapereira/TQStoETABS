@@ -1,4 +1,4 @@
-"""Caso de uso 'analyze': ler LDF (+LST), construir o modelo e produzir o resumo.
+"""Caso de uso 'analyze': documentos da planta (gerados do EDIFICIO.DAT/BDE) -> modelo e resumo.
 
 A UI/CLI consome apenas AnalysisResult; nenhuma regra geometrica vive aqui.
 """
@@ -11,11 +11,13 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
+from ..domain.building import PlanDefinition
 from ..domain.config import Config, load_config
 from ..domain.diagnostics import Level
 from ..domain.elements import ColumnKind, NodeRole, RectSection
 from ..domain.geometry import polyline_length
 from ..domain.model import StructuralModel
+from ..importers.tqs.dat_source import open_building
 from ..importers.tqs.ldf import build_model, parse_ldf
 from ..importers.tqs.ldf.document import LdfDocument
 from ..importers.tqs.lst import parse_lst
@@ -34,9 +36,18 @@ class AnalysisResult:
 
 def analyze(ldf_path: Path | str, lst_path: Path | str | None = None,
             config: Config | None = None) -> AnalysisResult:
+    """Planta a partir de um LDF/LST em disco (testes e ferramentas de desenvolvimento; o edificio usa analyze_plan)."""
+    return analyze_documents(parse_ldf(ldf_path), parse_lst(lst_path) if lst_path else None, config)
+
+
+def analyze_plan(plan: PlanDefinition, config: Config | None = None) -> AnalysisResult:
+    """Planta do edificio a partir do EDIFICIO.DAT/BDE (fonte unica; nenhum LDF/LST do TQS e lido)."""
+    dp = open_building(plan.building_root).plan(plan.name)
+    return analyze_documents(dp.ldf, dp.lst, config)
+
+
+def analyze_documents(ldf: LdfDocument, lst: LstDocument | None, config: Config | None = None) -> AnalysisResult:
     config = config or load_config()
-    ldf = parse_ldf(ldf_path)
-    lst = parse_lst(lst_path) if lst_path else None
     model = build_model(ldf, lst, config)
     checks, diags = cross_validate(model, lst, config.tolerances)
     model = model.with_diagnostics(diags)

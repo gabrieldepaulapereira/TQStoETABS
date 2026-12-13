@@ -30,7 +30,12 @@ class NormalizationResult:
 def normalize(ldf_path: Path | str, lst_path: Path | str | None = None,
               config: Config | None = None) -> NormalizationResult:
     config = config or load_config()
-    analysis = analyze(ldf_path, lst_path, config)
+    return normalize_analysis(analyze(ldf_path, lst_path, config), config)
+
+
+def normalize_analysis(analysis, config: Config | None = None) -> NormalizationResult:
+    """Motor geometrico sobre uma planta ja lida (analyze_plan: EDIFICIO.DAT/BDE)."""
+    config = config or analysis.config
     engine = run_engine(analysis.model, config)
     mapped = map_tqs_warnings(analysis.lst, engine.original, engine.model)
     if mapped:
