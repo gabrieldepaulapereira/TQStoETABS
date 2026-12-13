@@ -83,6 +83,18 @@ export interface ConvertResult {
   plans: { tag: string; stories: string[]; columns: number; beams: number; slabs: number; aligned: number }[];
   diagnostics: Diagnostic[];
   diag_counts: DiagCounts;
+  not_exported?: NotExported[];
+}
+
+/** Elemento do TQS sem objeto no E2K (incorporated=false: NAO importado por problema). */
+export interface NotExported {
+  plan: string;
+  stories: string[];
+  kind: string;
+  element: string;
+  incorporated: boolean;
+  reason: string;
+  code: string;
 }
 
 export type JobStatus = "queued" | "running" | "done" | "error" | "cancelled";

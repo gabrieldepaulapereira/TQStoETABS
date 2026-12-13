@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from tqs2etabs.application.analyze import analyze
-from tqs2etabs.application.building import convert_building_definition
+from tqs2etabs.application.building import convert_building_definition, not_exported
 from tqs2etabs.domain.building import BuildingDefinition, PisoDefinition, PlanDefinition
 from tqs2etabs.domain.config import Config, load_config
 from tqs2etabs.domain.diagnostics import Diagnostic, Level
@@ -178,6 +178,12 @@ def convert(folder: str, output: str | None, cfg: Config,
         ],
         "diagnostics": [diag_dict(dg) for dg in all_diags],
         "diag_counts": diag_counts(all_diags),
+        # elementos do TQS sem objeto no E2K (incorporated=False: NAO importado por problema)
+        "not_exported": [
+            {"plan": x.plan, "stories": list(x.stories), "kind": x.kind, "element": x.element,
+             "incorporated": x.incorporated, "reason": x.reason, "code": x.code}
+            for x in not_exported(result)
+        ],
     }
 
 

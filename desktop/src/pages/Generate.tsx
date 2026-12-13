@@ -4,6 +4,7 @@
 import { Ban, CheckCircle2, Eye, Loader2, PlayCircle, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import { AdjustmentModal, isAdjustment } from "../components/AdjustmentFigure";
+import { NotExportedPanel } from "../components/NotExported";
 import { DiagList, DiagPills, Empty, Metric, PageHeader } from "../components/ui";
 import type { Diagnostic, Level } from "../api/types";
 import { useApp } from "../store";
@@ -27,6 +28,7 @@ export function Generate() {
   }
 
   const adjustments = (convertResult?.diagnostics ?? []).filter(isAdjustment);
+  const lostCount = (convertResult?.not_exported ?? []).filter((x) => !x.incorporated).length;
 
   return (
     <div>
@@ -74,6 +76,8 @@ export function Generate() {
               <DiagPills counts={convertResult.diag_counts} />
               <span className="text-[12.5px] text-muted">pré-visualização (nada salvo ainda)</span>
             </div>
+
+            <NotExportedPanel items={convertResult.not_exported} />
 
             <div className="grid grid-cols-4 gap-3">
               <Metric value={convertResult.counts.stories} label="Stories" accent />
@@ -156,17 +160,23 @@ export function Generate() {
                     <ShieldCheck size={18} style={{ color: "var(--muted)" }} />
                     <div>
                       <div className="text-[13px] font-semibold">Revise os ajustes acima</div>
-                      <div className="text-[12px] text-muted">Ao aprovar, o modelo fica liberado para a exportação do E2K.</div>
+                      <div className="text-[12px] text-muted">
+                        Ao aprovar, o modelo fica liberado para a exportação do E2K.
+                        {lostCount > 0 && <> Os {lostCount} elemento(s) listados em vermelho <b>não</b> vão para o ETABS.</>}
+                      </div>
                     </div>
                   </div>
-                  <button className="btn btn-primary" onClick={() => setApproved(true)} disabled={convertResult.diag_counts.ERROR > 0}>
-                    <CheckCircle2 size={15} /> Aprovar modelagem
+                  <button className="btn btn-primary" onClick={() => setApproved(true)}>
+                    <CheckCircle2 size={15} /> {convertResult.diag_counts.ERROR > 0 || lostCount > 0 ? "Aprovar mesmo assim" : "Aprovar modelagem"}
                   </button>
                 </>
               )}
             </div>
             {convertResult.diag_counts.ERROR > 0 && !approved && (
-              <p className="text-[12px]" style={{ color: "var(--err)" }}>Há erros a resolver antes de aprovar.</p>
+              <p className="text-[12px]" style={{ color: "var(--err)" }}>
+                Há {convertResult.diag_counts.ERROR} erro(s) do conversor (lista acima). O modelo pode ser exportado; confira esses
+                elementos no ETABS.
+              </p>
             )}
           </>
         )}

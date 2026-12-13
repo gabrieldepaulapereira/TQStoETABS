@@ -143,7 +143,7 @@ def verify_export(model: StructuralModel, desc: EtabsDescription, e2k: E2kModel,
             A = abs(polygon_area_signed(ring))
             covered = sum(max(_clip_area(ring, list(h)), _clip_area(list(h), ring)) for h in slab.holes)
             if A < 1e-6 or covered >= 0.98 * A:
-                diag.info("XPT-I-SLAB-ALL-HOLE", f"{slab.id}: laje toda dentro do furo (BURACO) do TQS - sem painel "
+                diag.info("XPT-I-SLAB-ALL-HOLE", f"{plan_key or 'planta'}: {slab.id}: laje toda dentro do furo (BURACO) do TQS - sem painel "
                           "no ETABS (cargas vao para a laje que existe no lugar)", V, refs=(slab.id,))
                 continue
         if not names:

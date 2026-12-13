@@ -192,6 +192,64 @@ def convert_building_definition(bd: BuildingDefinition, output: Path | str | Non
 
 # ------------------------------------------------------------------ relatorio
 
+# codigos que dizem que o elemento do TQS foi incorporado a outro (nao e perda): laje triangular fundida no vizinho,
+# laje toda dentro do furo (shaft), viga sobreposta a outra viga no TQS
+_INCORPORATED = {"XPT-I-SLAB-MERGED": "laje triangular fundida na laje vizinha",
+                 "XPT-I-SLAB-ALL-HOLE": "laje toda dentro do furo (shaft) do TQS",
+                 "EXP-W-BEAM-DUPLICATE": "viga sobreposta a outra viga no TQS (fica a outra)"}
+_LEVEL_ORDER = {Level.ERROR: 0, Level.WARNING: 1, Level.INFO: 2}
+
+
+@dataclass(frozen=True, slots=True)
+class NotExported:
+    """Elemento do TQS (pilar, viga ou laje de uma planta) que nao tem nenhum objeto no E2K."""
+    plan: str
+    stories: tuple[str, ...]
+    kind: str                 # pilar | viga | laje
+    element: str
+    incorporated: bool        # True: juntou-se a outro elemento (nao e perda); False: NAO importado (problema)
+    reason: str
+    code: str
+
+
+def not_exported(result: BuildingResult) -> list[NotExported]:
+    """Pilares, vigas e lajes do TQS sem nenhum objeto no E2K, por planta, com o motivo registrado pelo conversor.
+    Gabriel: o elemento com problema nao entra no modelo, mas o usuario precisa saber claramente qual foi."""
+    present: dict[str, set[str]] = {}
+    for x in list(result.description.frames) + list(result.description.areas):
+        tag = x.name.split(".", 1)[0]
+        present.setdefault(tag, set()).update({x.source, *str(x.source).replace("+", " ").split()})
+    out: list[NotExported] = []
+    for tag, pr in result.plans.items():
+        if not pr.stories:
+            continue                                   # fundacao: nao vai para o ETABS
+        m0 = pr.normalization.analysis.model
+        m = pr.normalization.engine.model
+        diags = [d for d in m.diagnostics] + [d for d in result.diagnostics if d.message.startswith(f"{tag}:")]
+        have = present.get(tag, set())
+        for kind, coll in (("pilar", m0.columns), ("viga", m0.beams), ("laje", m0.slabs)):
+            for eid in coll:
+                if eid in have:
+                    continue
+                own = sorted((d for d in diags if eid in d.refs and not d.code.startswith("EXP-I-LOAD")),
+                             key=lambda d: (_LEVEL_ORDER[d.level], d.code not in _INCORPORATED))
+                inc = next((d for d in own if d.code in _INCORPORATED), None)
+                absorbed = next((c for c in m.changes if c.element_id == eid and c.step == "absorb_offset_slabs"), None)
+                if inc is not None and (not own or own[0].level != Level.ERROR):
+                    out.append(NotExported(tag, pr.stories, kind, eid, True, _INCORPORATED[inc.code] + f" - {inc.message}",
+                                           inc.code))
+                elif absorbed is not None:
+                    out.append(NotExported(tag, pr.stories, kind, eid, True,
+                                           f"laje rebaixada/em balanco {absorbed.after}", "SLAB-I-ABSORBED"))
+                elif own:
+                    out.append(NotExported(tag, pr.stories, kind, eid, False, own[0].message, own[0].code))
+                else:
+                    out.append(NotExported(tag, pr.stories, kind, eid, False,
+                                           "sem objeto no E2K e sem motivo registrado pelo conversor - verificar",
+                                           "EXP-E-NOT-EXPORTED"))
+    return out
+
+
 def format_building_report(result: BuildingResult, verbose: bool = False) -> str:
     bd = result.definition
     out: list[str] = []
@@ -248,6 +306,14 @@ def format_building_report(result: BuildingResult, verbose: bool = False) -> str
         add(f"  note: {note}")
     if result.output_path:
         add(f"File: {result.output_path}")
+    add("")
+    miss = not_exported(result)
+    lost = [x for x in miss if not x.incorporated]
+    add(f"Elementos do TQS sem objeto no E2K: {len(lost)} NAO importado(s) por problema, "
+        f"{len(miss) - len(lost)} incorporado(s) a outro elemento")
+    for x in sorted(miss, key=lambda x: (x.incorporated, x.plan, x.kind, x.element)):
+        add(f"  {'INCORPORADO' if x.incorporated else 'NAO IMPORTADO'}  {x.plan} {x.kind} {x.element} "
+            f"({', '.join(x.stories)}): [{x.code}] {x.reason}")
     add("")
     add("Post-export validation")
     add("----------------------")

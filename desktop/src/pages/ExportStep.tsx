@@ -1,5 +1,6 @@
 // Exportar E2K: gera/salva o arquivo .e2k e mostra onde ficou + contagens do ultimo modelo gerado.
 
+import { NotExportedPanel } from "../components/NotExported";
 import { FileDown, FolderOpen, ShieldCheck } from "lucide-react";
 import { pickE2kOutput, revealPath } from "../lib/files";
 import { Empty, Metric, PageHeader } from "../components/ui";
@@ -56,6 +57,8 @@ export function ExportStep() {
         ) : (
           <p className="text-[13px] text-muted">Nenhum arquivo salvo ainda. Clique em “Exportar para .e2k”.</p>
         )}
+
+        <NotExportedPanel items={convertResult?.not_exported} compact />
 
         {counts && (
           <div className="grid grid-cols-4 gap-3">
