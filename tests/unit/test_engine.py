@@ -434,3 +434,51 @@ def test_column_axis_continuity_between_stories():
     assert any(c.rule == "column-axis-continuity" for c in res.model.changes)
     # sem referencia: nada muda
     assert align_columns_to_reference(upper, {}, Config()).stats["shifted"] == 0
+
+
+def _collapse_model(stub_cm: float):
+    """V1 (P1->no 2) + V2 curta (no 2 -> no 3, stub_cm no TQS) + V3 (no 3 -> P2); o no 3 e levado ate o no 2, como
+    faz o alinhamento de pilar/parede/eixo, e a fusao de nos deixa V2 com as duas pontas no mesmo no."""
+    from dataclasses import replace as _replace
+    ldf = f"""\
+GEOMETRIA
+ 1 0,0
+ 2 250,0
+ 3 {250 + stub_cm},0
+ 4 {500 + stub_cm},0
+ V1 EIXO 1P1 2N
+ V2 EIXO 2N 3N
+ V3 EIXO 3N 4P2
+ P1 1 CON
+ P2 4 CON
+FIM
+DIMENSOES
+ V1 S1 20/50 VOL 1 1
+ V2 S1 20/50 VOL 1 1
+ V3 S1 20/50 VOL 1 1
+ P1 R 40/40 ANG 0 BASE 20,20 FCK 'C30'
+ P2 R 40/40 ANG 0 BASE 20,20 FCK 'C30'
+FIM
+"""
+    m = _model(ldf)
+    n2 = m.nodes["N2"]
+    nodes = dict(m.nodes)
+    nodes["N3"] = _replace(m.nodes["N3"], x=n2.x, y=n2.y)
+    return _replace(m, nodes=nodes)
+
+
+def test_short_beam_collapsed_by_alignment_is_info_not_error():
+    from tqs2etabs.geometry_engine.connectivity import merge_nodes
+    res = merge_nodes(_collapse_model(22), Config())          # toco de 22 cm (EX_CENTRAL MEZANINO V57)
+    codes = {d.code: d for d in res.diagnostics}
+    assert "MERGE-E-BEAM-COLLAPSED" not in codes
+    assert codes["MERGE-I-BEAM-COLLAPSED"].level == Level.INFO and "0.22 m" in codes["MERGE-I-BEAM-COLLAPSED"].message
+    assert len(res.model.beams["V2"].axis) == 1
+    assert res.model.beams["V1"].axis[-1] == res.model.beams["V3"].axis[0]   # ligacao pelo no comum
+
+
+def test_long_beam_collapsed_is_still_an_error():
+    from tqs2etabs.geometry_engine.connectivity import merge_nodes
+    res = merge_nodes(_collapse_model(150), Config())         # 1,50 m sumindo = perda real
+    errs = [d for d in res.diagnostics if d.code == "MERGE-E-BEAM-COLLAPSED"]
+    assert errs and errs[0].level == Level.ERROR and "1.50 m" in errs[0].message

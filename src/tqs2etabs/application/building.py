@@ -196,7 +196,8 @@ def convert_building_definition(bd: BuildingDefinition, output: Path | str | Non
 # laje toda dentro do furo (shaft), viga sobreposta a outra viga no TQS
 _INCORPORATED = {"XPT-I-SLAB-MERGED": "laje triangular fundida na laje vizinha",
                  "XPT-I-SLAB-ALL-HOLE": "laje toda dentro do furo (shaft) do TQS",
-                 "EXP-W-BEAM-DUPLICATE": "viga sobreposta a outra viga no TQS (fica a outra)"}
+                 "EXP-W-BEAM-DUPLICATE": "viga sobreposta a outra viga no TQS (fica a outra)",
+                 "MERGE-I-BEAM-COLLAPSED": "viga curta com as duas pontas no mesmo no (ligacao pelo no comum)"}
 _LEVEL_ORDER = {Level.ERROR: 0, Level.WARNING: 1, Level.INFO: 2}
 
 
@@ -231,13 +232,23 @@ def not_exported(result: BuildingResult) -> list[NotExported]:
             for eid in coll:
                 if eid in have:
                     continue
+                # viga cortada sobre parede vira pedacos V4, V4.2, V4.3...: algum pedaco no E2K = viga importada
+                if kind == "viga" and any(p.startswith(eid + ".") and p[len(eid) + 1:].isdigit() and p not in coll
+                                          for p in have):
+                    continue
                 own = sorted((d for d in diags if eid in d.refs and not d.code.startswith("EXP-I-LOAD")),
                              key=lambda d: (_LEVEL_ORDER[d.level], d.code not in _INCORPORATED))
                 inc = next((d for d in own if d.code in _INCORPORATED), None)
+                over_wall = next((d for d in own if d.code == "OVL-I-BEAM-TRIMMED" and "totalmente sobre parede"
+                                  in d.message), None)
                 absorbed = next((c for c in m.changes if c.element_id == eid and c.step == "absorb_offset_slabs"), None)
                 if inc is not None and (not own or own[0].level != Level.ERROR):
                     out.append(NotExported(tag, pr.stories, kind, eid, True, _INCORPORATED[inc.code] + f" - {inc.message}",
                                            inc.code))
+                elif over_wall is not None and own[0].level != Level.ERROR:
+                    out.append(NotExported(tag, pr.stories, kind, eid, True,
+                                           "viga inteira sobre parede (a parede faz o papel da viga)",
+                                           over_wall.code))
                 elif absorbed is not None:
                     out.append(NotExported(tag, pr.stories, kind, eid, True,
                                            f"laje rebaixada/em balanco {absorbed.after}", "SLAB-I-ABSORBED"))
