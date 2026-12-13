@@ -12,10 +12,12 @@ Planta sem LST e so com pilares NAS = planta de fundacao (base do modelo).
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 import unicodedata
 from pathlib import Path
 from typing import Callable
 
+from .story_naming import DEFAULT_TABLE, story_names
 from ...domain.building import BuildingDefinition, ConcreteClass, PisoDefinition, PlanDefinition
 from ...domain.config import Config
 from ...domain.diagnostics import DiagnosticCollector, Source
@@ -181,14 +183,39 @@ def scan_building(folder: Path | str, config: Config | None = None,
         mats.update(materials.get(idx, {}))
         pisos.append(PisoDefinition(idx, title, elev, height, tag, mats))
 
+    # piso(s) de fundacao (PD 0) nao geram story: viram a BASE
+    while pisos and pisos[0].height <= 1e-6:
+        f = pisos.pop(0)
+        diag.info("BLD-I-FOUNDATION-BASE", f"Piso {f.index} '{f.title}' (PD 0) nao gera story: e a BASE do ETABS",
+                  Source.PARSER)
     # consistencia das cotas
     for a, b in zip(pisos, pisos[1:]):
         if b.index != a.index + 1:
             diag.warning("BLD-W-PISO-GAP", f"Pisos {a.index} e {b.index} nao sao consecutivos", Source.PARSER)
         if abs((b.elevation - a.elevation) - b.height) > 0.01:
-            diag.warning("BLD-W-HEIGHT", f"Piso {b.index}: cota {b.elevation} - {a.elevation} != PD {b.height}",
-                         Source.PARSER)
-    base_elev = (pisos[0].elevation - pisos[0].height) if pisos else 0.0
+            diag.warning("BLD-W-HEIGHT", f"Piso {b.index}: cota {b.elevation} - {a.elevation} != PD {b.height} "
+                         "(adotado o PD)", Source.PARSER)
+    # quem manda e o pe-direito: base na cota 0, cotas = soma dos PD
+    tqs_base = (pisos[0].elevation - pisos[0].height) if pisos else 0.0
+    acc = 0.0
+    shifted = []
+    for k, p in enumerate(pisos):
+        acc = round(acc + p.height, 6)
+        if abs((p.elevation - tqs_base) - acc) > 0.01:
+            shifted.append(f"{p.index}: TQS {p.elevation - tqs_base:.2f} x PD {acc:.2f}")
+        pisos[k] = replace(p, elevation=acc, tqs_elevation=p.elevation)
+    if shifted:
+        diag.warning("BLD-W-ELEV-PD", f"{len(shifted)} pisos com cota do TQS diferente da soma dos PD (adotada a "
+                     f"soma dos PD): " + "; ".join(shifted[:8]) + (" ..." if len(shifted) > 8 else ""), Source.PARSER)
+    base_elev = 0.0
+    # nomes N-ABREV em ingles
+    if config.etabs.english_story_names:
+        table = tuple(config.etabs.story_name_table.items()) + DEFAULT_TABLE
+        overrides = {int(k): v for k, v in config.etabs.story_name_overrides.items()}
+        names = story_names([(p.index, p.title, p.plan_tag) for p in pisos], table, overrides)
+        pisos = [replace(p, name=names[p.index]) for p in pisos]
+        diag.info("BLD-I-STORY-NAMES", "Stories: " + ", ".join(f"{p.title}->{p.name}" for p in pisos),
+                  Source.PARSER)
     base_tag = None
     if base_candidates:
         base_tag = max(base_candidates, key=lambda t: t[1])[0]

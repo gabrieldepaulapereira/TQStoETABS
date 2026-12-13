@@ -120,13 +120,14 @@ def compare_readback(desc: EtabsDescription, snap: EtabsSnapshot) -> tuple[Diagn
 
     # ------------------------------------------------------------------ areas
     ar_got = {(a.label, a.story): a for a in snap.areas}
+    missing_ar: list = []
     n_ar_want = 0
     for a in desc.areas:
         for asg in a.assignments:
             n_ar_want += 1
             g = ar_got.get((a.name, asg.story))
             if g is None:
-                cap.add(Level.ERROR, "ETB-E-AREA-MISSING", f"{a.name}@{asg.story} nao foi criada pelo ETABS", (a.source,))
+                missing_ar.append((a, asg))
                 continue
             kind = _KIND.get(a.kind, a.kind)
             if g.kind != kind:
@@ -140,7 +141,20 @@ def compare_readback(desc: EtabsDescription, snap: EtabsSnapshot) -> tuple[Diagn
             if not _same_pts(want_xy, got_xy):
                 cap.add(Level.ERROR, "ETB-E-AREA-COORD", f"{a.name}@{asg.story}: vertices diferentes do gerado", (a.source,))
     want_keys = {(a.name, s.story) for a in desc.areas for s in a.assignments}
-    for k in ar_got.keys() - want_keys:
+    extra = {k: ar_got[k] for k in ar_got.keys() - want_keys}
+    for a, asg in missing_ar:                         # area criada com outro rotulo (o ETABS renomeia, ex.: F1)
+        want_xy = list(dict.fromkeys(pts[p] for p in a.points))
+        want_nc = _drop_collinear(want_xy)           # o ETABS tira vertice alinhado ao renomear (quase-triangulo)
+        hit = next((k for k, g in extra.items() if k[1] == asg.story
+                    and (_same_pts(want_xy, got := list(dict.fromkeys(zip(g.xs, g.ys))))
+                         or _same_pts(want_nc, _drop_collinear(got)))), None)
+        if hit is not None:
+            del extra[hit]
+            cap.add(Level.INFO, "ETB-I-AREA-RENAMED", f"{a.name}@{asg.story} criada pelo ETABS com o rotulo {hit[0]} "
+                    "(mesmos vertices)", (a.source,))
+        else:
+            cap.add(Level.ERROR, "ETB-E-AREA-MISSING", f"{a.name}@{asg.story} nao foi criada pelo ETABS", (a.source,))
+    for k in extra:
         cap.add(Level.ERROR, "ETB-E-AREA-EXTRA", f"{k[0]}@{k[1]} existe no ETABS sem correspondente no gerado")
 
     # ------------------------------------------------------------------ piers, restricoes, propriedades
@@ -176,3 +190,35 @@ def compare_readback(desc: EtabsDescription, snap: EtabsSnapshot) -> tuple[Diagn
               f"{c['frames']} (esperado {n_fr_want}), areas {c['walls'] + c['floors'] + c['openings'] + c['other_areas']} "
               f"(esperado {n_ar_want}), pavimentos {c['stories']}, piers {c['piers']}, restricoes {c['restraints']}", V)
     return diag.as_tuple()
+
+
+def _almost_straight(a, b, c, tol=0.01, ang=1.0):
+    """Vertice b quase alinhado com a e c: a menos de `tol` (m) da reta a-c, ou desviando menos de `ang` graus
+    seguindo em frente. O ETABS descarta esses vertices (visto: 0,3 a 0,5 grau com 1 a 4 cm de flecha)."""
+    (ax, ay), (bx, by), (cx, cy) = a, b, c
+    L = ((cx - ax) ** 2 + (cy - ay) ** 2) ** 0.5
+    if L > 0 and abs((cx - ax) * (by - ay) - (cy - ay) * (bx - ax)) / L < tol:
+        return True
+    u = (bx - ax, by - ay); v = (cx - bx, cy - by)
+    nu, nv = (u[0] ** 2 + u[1] ** 2) ** 0.5, (v[0] ** 2 + v[1] ** 2) ** 0.5
+    if nu == 0 or nv == 0:
+        return True
+    dot = (u[0] * v[0] + u[1] * v[1]) / (nu * nv)
+    cross = abs(u[0] * v[1] - u[1] * v[0]) / (nu * nv)
+    return dot > 0 and cross < math.sin(math.radians(ang))
+
+
+def _drop_collinear(xy, tol=0.01):
+    """Tira vertices alinhados com os vizinhos (distancia a reta < tol)."""
+    out = list(xy)
+    changed = True
+    while changed and len(out) > 3:
+        changed = False
+        for i in range(len(out)):
+            (ax, ay), (bx, by), (cx, cy) = out[i - 1], out[i], out[(i + 1) % len(out)]
+            if _almost_straight((ax, ay), (bx, by), (cx, cy), tol):
+                del out[i]
+                changed = True
+                break
+    return out
+

@@ -22,6 +22,7 @@ class E2kModel:
     stories: dict[str, float] = field(default_factory=dict)      # nome -> HEIGHT ou ELEV
     grids: list[tuple[str, str, float]] = field(default_factory=list)
     points: dict[str, tuple[float, float]] = field(default_factory=dict)
+    point_dz: dict[str, float] = field(default_factory=dict)       # POINT x y dz (abaixo do pavimento)
     lines: dict[str, tuple[str, str, str]] = field(default_factory=dict)      # nome -> (tipo, pi, pj)
     areas: dict[str, tuple[str, tuple[str, ...]]] = field(default_factory=dict)
     line_sections: dict[str, str] = field(default_factory=dict)          # nome -> secao (1a atribuicao)
@@ -59,6 +60,8 @@ def read_e2k_text(text: str, decimal_separator: str = ",") -> E2kModel:
             m.grids.append((t[3], t[5], _num(t[7], decimal_separator)))
         elif key == "POINT":
             m.points[t[1]] = (_num(t[2], decimal_separator), _num(t[3], decimal_separator))
+            if len(t) > 4:
+                m.point_dz[t[1]] = _num(t[4], decimal_separator)
         elif key == "LINE":
             m.lines[t[1]] = (t[2], t[3], t[4])
         elif key == "AREA":
@@ -81,7 +84,8 @@ def read_e2k_text(text: str, decimal_separator: str = ",") -> E2kModel:
         elif key == "AREALOAD":
             m.area_loads.append((t[1], t[2], t[t.index("LC") + 1], _num(t[t.index("FVAL") + 1], decimal_separator)))
         elif key == "LINELOAD":
-            m.line_loads.append((t[1], t[2], t[t.index("LC") + 1], _num(t[t.index("FVAL") + 1], decimal_separator)))
+            m.line_loads.append((t[1], t[2], t[t.index("LC") + 1],
+                                 _num(t[t.index("FVAL" if "FVAL" in t else "FSTART") + 1], decimal_separator)))
         elif key == "LOADPATTERN":
             m.load_patterns[t[1]] = t[3]
         elif key == "POINTASSIGN" and "RESTRAINT" in t:

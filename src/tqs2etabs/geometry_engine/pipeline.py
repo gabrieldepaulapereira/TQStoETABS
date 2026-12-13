@@ -3,7 +3,7 @@
     derive_column_axes -> normalize_coordinates -> snap_beams_transverse
     -> extend_beam_ends -> snap_beams_to_wall_ends -> trim_beams_over_walls
     -> snap_slab_vertices_to_column_axes
-    -> absorb_offset_slabs -> simplify_slab_outlines -> merge_nodes -> generate_grids
+    -> absorb_offset_slabs -> simplify_slab_outlines -> merge_nodes -> repair_slab_rings -> generate_grids
     -> validate_model
 
 Cada regra e uma funcao pura (modelo -> StepResult); o pipeline guarda o snapshot
@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from ..domain.config import Config
 from ..domain.diagnostics import Level
 from ..domain.model import StructuralModel
+from .orthogonal import orthogonalize
+from .axis_consolidation import consolidate_axes
 from .alignment import extend_beam_ends, snap_beams_to_wall_ends, snap_beams_transverse
 from .beam_wall_overlap import trim_beams_over_walls
 from .column_axes import derive_column_axes
@@ -24,7 +26,7 @@ from .common import StepResult
 from .connectivity import merge_nodes
 from .grids import generate_grids
 from .normalization import normalize_coordinates
-from .slabs import (absorb_offset_slabs, simplify_slab_outlines,
+from .slabs import (absorb_offset_slabs, repair_slab_rings, simplify_slab_outlines,
                     snap_slab_vertices_to_column_axes)
 from .validation import validate_model
 
@@ -79,7 +81,19 @@ def run_engine(model: StructuralModel, config: Config) -> EngineResult:
     for c in steps[-1].changes:            # no fundido: o sobrevivente herda o deslocamento registrado
         if c.rule == "node-merge":
             moved[c.after] = max(moved.get(c.after, 0.0), moved.get(c.element_id, 0.0))
+    run("orthogonalize", orthogonalize)
+    for k, v in steps[-1].stats.get("moved", {}).items():
+        moved[k] = moved.get(k, 0.0) + v
+    run("consolidate_axes", consolidate_axes)
+    for k, v in steps[-1].stats.get("moved", {}).items():
+        moved[k] = moved.get(k, 0.0) + v
+    if steps[-1].changes:
+        run("merge_nodes_axes", merge_nodes)   # dente de viga que colapsou no eixo comum
+        for c in steps[-1].changes:
+            if c.rule == "node-merge":
+                moved[c.after] = max(moved.get(c.after, 0.0), moved.get(c.element_id, 0.0))
     extended = moved
+    run("repair_slab_rings", repair_slab_rings)
     run("generate_grids", generate_grids)
     snapshots["validate_model"] = current[0]
     res = validate_model(current[0], original, config, extended, skip_length_for=trimmed)

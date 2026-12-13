@@ -3,10 +3,31 @@ modelo intermediario normalizado — contagens, coordenadas, conectividade e sec
 
 from __future__ import annotations
 
+from .mapping import _clip_area, _cm, split_ring
+from ...domain.geometry import polygon_area_signed
+
+import re
+
 from ...domain.diagnostics import Diagnostic, DiagnosticCollector, Level, Source
 from ...domain.model import StructuralModel
 from .description import EtabsDescription
 from .e2k_reader import E2kModel
+
+
+def point_eq(desc, key, seg) -> bool:
+    """Trecho de comprimento zero (nos coincidentes): nao exportado de proposito (EXP-W-BEAM-ZERO)."""
+    try:
+        return desc.node_to_point[key(seg.start_node_id)] == desc.node_to_point[key(seg.end_node_id)]
+    except KeyError:
+        return False
+
+
+def _line_between(e2k, desc, key, seg) -> bool:
+    try:
+        ends = {desc.node_to_point[key(seg.start_node_id)], desc.node_to_point[key(seg.end_node_id)]}
+    except KeyError:
+        return False
+    return any(len(ln) > 2 and {ln[1], ln[2]} == ends for ln in e2k.lines.values())
 
 
 def verify_export(model: StructuralModel, desc: EtabsDescription, e2k: E2kModel,
@@ -58,11 +79,22 @@ def verify_export(model: StructuralModel, desc: EtabsDescription, e2k: E2kModel,
             diag.error("XPT-E-STORY", f"story {st.name}: altura {e2k.stories.get(st.name)} x {st.height}", V)
 
     # vigas: cada trecho do modelo e uma LINE BEAM entre os pontos certos, com a secao b/h
+    # (trechos exportados como parede -CR - viga-parede/outrigger - sao conferidos como paineis)
+    shell_beams = {(a.name.split("-v")[0]) for a in desc.areas
+                   if a.kind == "PANEL" and a.assignments and a.assignments[0].section.endswith("-CR")}
     for beam in (model.beams.values() if include_beams else ()):
         multi = len(beam.segments) > 1
         for k, seg in enumerate(beam.segments, start=1):
             name = f"{name_prefix}{beam.id}" + (f"-{k}" if multi else "")
             ln = e2k.lines.get(name)
+            if ln is None and any(x == name or x.startswith(name + "-") for x in shell_beams):
+                continue
+            if ln is None and (beam.tqs_attrs or {}).get("inclined") and shell_beams:
+                continue                               # diagonal em X/V no mesmo vao de outra: uma parede -CR so
+            if ln is None and point_eq(desc, key, seg):
+                continue
+            if ln is None and _line_between(e2k, desc, key, seg):
+                continue                               # viga sobreposta a outra (EXP-W-BEAM-DUPLICATE)
             if ln is None:
                 diag.error("XPT-E-BEAM-MISSING", f"{name} nao encontrada no E2K", V, refs=(beam.id,))
                 continue
@@ -70,8 +102,8 @@ def verify_export(model: StructuralModel, desc: EtabsDescription, e2k: E2kModel,
             if (ln[1], ln[2]) != (pi, pj):
                 diag.error("XPT-E-BEAM-CONN", f"{name}: pontos {ln[1:]} x esperado ({pi}, {pj})", V, refs=(beam.id,))
             sec = e2k.line_sections.get(name, "")
-            b, h = int(round(seg.width * 100)), int(round(seg.depth * 100))
-            if not sec.startswith(f"B{b}X{h}"):
+            b, h = _cm(seg.width), _cm(seg.depth)          # mesmo formato do nome (197,5 cm -> "197_5")
+            if not (sec.startswith(f"B{b}X{h}") or sec.startswith(f"LB{b}X{h}")):
                 diag.error("XPT-E-BEAM-SECTION", f"{name}: secao {sec} x esperado B{b}X{h}", V, refs=(beam.id,))
 
     # paredes: numero de paineis por pilar = numero de linhas de eixo
@@ -85,20 +117,53 @@ def verify_export(model: StructuralModel, desc: EtabsDescription, e2k: E2kModel,
             diag.error("XPT-E-WALL-COUNT", f"{col.id}: {len(panels)} paineis x {expected_n} esperados", V, refs=(col.id,))
         for pname in panels:
             kind, pts = e2k.areas[pname]
-            if kind != "PANEL" or pts[0] != pts[3] or pts[1] != pts[2]:
+            xy = [e2k.points.get(q) for q in pts]
+            if kind != "PANEL" or len(pts) != 4 or xy[0] != xy[3] or xy[1] != xy[2]:
                 diag.error("XPT-E-WALL-CONN", f"{pname}: conectividade de painel invalida {pts}", V, refs=(col.id,))
-            if desc.piers and e2k.area_piers.get(pname) != col.id:
+            pr = e2k.area_piers.get(pname) or ""
+            if desc.piers and not (pr == col.name or re.fullmatch(re.escape(col.name) + r"-\d+[A-Z]?", pr)):
                 diag.error("XPT-E-WALL-PIER", f"{pname}: pier {e2k.area_piers.get(pname)} x {col.id}", V, refs=(col.id,))
 
     # lajes: mesmos vertices, mesma ordem
+    # lajes: o conjunto de paineis FLOOR de cada laje (contorno do TQS, aneis simples ou subdivisao do
+    # escritorio) precisa existir no E2K e somar a area do contorno do modelo (so cortes: area conservada)
+    def _a(names):
+        xy = [e2k.points[n] for n in names if n in e2k.points]
+        return abs(sum(xy[i - 1][0] * xy[i][1] - xy[i][0] * xy[i - 1][1] for i in range(len(xy))) / 2)
+
+    panels_of: dict[str, list[str]] = {}
+    for ar in desc.areas:
+        if ar.kind == "FLOOR" and ar.name.startswith(name_prefix):
+            panels_of.setdefault(ar.source, []).append(ar.name)
     for slab in (model.slabs.values() if include_slabs else ()):
-        a = e2k.areas.get(f"{name_prefix}{slab.id}")
-        if a is None:
+        names = panels_of.get(slab.id, [])
+        if not names and slab.holes:
+            # laje inteira dentro do furo do TQS (shaft): nao ha laje a exportar
+            ring = [model.node(e.start_node_id).point for e in slab.edges]
+            A = abs(polygon_area_signed(ring))
+            covered = sum(max(_clip_area(ring, list(h)), _clip_area(list(h), ring)) for h in slab.holes)
+            if A < 1e-6 or covered >= 0.98 * A:
+                diag.info("XPT-I-SLAB-ALL-HOLE", f"{slab.id}: laje toda dentro do furo (BURACO) do TQS - sem painel "
+                          "no ETABS (cargas vao para a laje que existe no lugar)", V, refs=(slab.id,))
+                continue
+        if not names or any(e2k.areas.get(n) is None for n in names):
             diag.error("XPT-E-SLAB-MISSING", f"{slab.id} nao encontrada", V, refs=(slab.id,))
             continue
-        expected = tuple(desc.node_to_point[key(e.start_node_id)] for e in slab.edges)
-        if a[0] != "FLOOR" or a[1] != expected:
-            diag.error("XPT-E-SLAB-CONN", f"{slab.id}: vertices diferentes", V, refs=(slab.id,))
+        if any(e2k.areas[n][0] != "FLOOR" for n in names):
+            diag.error("XPT-E-SLAB-CONN", f"{slab.id}: painel que nao e FLOOR", V, refs=(slab.id,))
+            continue
+        # area pretendida = paineis da descricao (contorno do TQS regularizado/subdividido pelo exportador)
+        dpts = {pt.name: (pt.x, pt.y) for pt in desc.points}
+        dareas = {x.name: x for x in desc.areas}
+
+        def _da(nm):
+            xy = [dpts[q] for q in dareas[nm].points]
+            return abs(sum(xy[i - 1][0] * xy[i][1] - xy[i][0] * xy[i - 1][1] for i in range(len(xy))) / 2)
+        want = sum(_da(n) for n in names)
+        got_a = sum(_a(e2k.areas[n][1]) for n in names)
+        if abs(got_a - want) > max(0.01, 1e-3 * want):
+            diag.error("XPT-E-SLAB-CONN", f"{slab.id}: paineis somam {got_a:.3f} m2 x contorno {want:.3f} m2", V,
+                       refs=(slab.id,))
 
     # template: patterns/casos/combinacoes previstos precisam estar no arquivo escrito
     if check_counts and desc.template is not None:

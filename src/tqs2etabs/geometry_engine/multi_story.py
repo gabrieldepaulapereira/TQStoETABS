@@ -2,7 +2,8 @@
 
 Quando a secao de um pilar muda entre pavimentos (ex.: 50 -> 40 cm), o ETABS nao recebe a
 excentricidade: as linhas de eixo do pilar em cada planta sao transladadas para coincidir
-com as da planta de referencia (a mais baixa em que o pilar existe). A translacao e rigida
+com as da secao de MENOR espessura da prumada (Gabriel 2026-12-13: "pra ser conservador, adote o
+eixo de menor espessura"; antes era a planta mais baixa). A translacao e rigida
 (dx, dy), aplicada a secao/laminas do pilar antes do motor geometrico da planta; vigas e
 lajes dessa planta seguem depois pelas regras normais (extensao ate o eixo etc.).
 """
@@ -13,7 +14,8 @@ from dataclasses import replace
 
 from ..domain.config import Config
 from ..domain.diagnostics import ChangeRecord, DiagnosticCollector, Source
-from ..domain.elements import AxisSegment, Column, ColumnKind, PolygonSection, RectSection
+from ..domain.elements import (AxisSegment, CircleSection, Column, ColumnKind, PolygonSection, RectSection,
+                               SupportKind)
 from ..domain.geometry import Point, Polygon
 from ..domain.model import StructuralModel
 from .column_axes import derive_column_axes
@@ -54,6 +56,8 @@ def translate_column(col: Column, dx: float, dy: float) -> Column:
     sec = col.section
     if isinstance(sec, RectSection):
         sec = replace(sec, origin=Point(sec.origin.x + dx, sec.origin.y + dy))
+    elif isinstance(sec, CircleSection):
+        sec = replace(sec, center=Point(sec.center.x + dx, sec.center.y + dy))
     else:
         sec = PolygonSection(_translate_polygon(sec.outline, dx, dy))
     return replace(col, section=sec,
@@ -72,6 +76,19 @@ def align_columns_to_reference(model: StructuralModel, reference: dict[str, Colu
     own_axes = derive_column_axes(model, config).model.columns
     columns = dict(model.columns)
     shifted = 0
+    nodes = dict(model.nodes)
+    support_nodes: dict[str, set[tuple[str, str]]] = {}    # pilar -> {(no da ponta, no vizinho na viga)}
+    for b in model.beams.values():
+        for sp in b.supports:
+            if sp.kind == SupportKind.COLUMN and sp.ref_id and sp.node_id in b.axis[:1] + b.axis[-1:] \
+                    and len(b.axis) >= 2:
+                nb = b.axis[1] if sp.node_id == b.axis[0] else b.axis[-2]
+                support_nodes.setdefault(sp.ref_id, set()).add((sp.node_id, nb))
+    node_delta: dict[str, tuple[float, float]] = {}
+    node_beams: dict[str, list] = {}
+    for b in model.beams.values():
+        for n in b.axis:
+            node_beams.setdefault(n, []).append(b)
     for cid, col in model.columns.items():
         ref = reference.get(cid)
         if ref is None:
@@ -88,6 +105,26 @@ def align_columns_to_reference(model: StructuralModel, reference: dict[str, Colu
             continue
         columns[cid] = translate_column(col, dx, dy)
         shifted += 1
+        for nid, nb in support_nodes.get(cid, ()):        # ponta de viga apoiada acompanha o pilar so ao
+            if nid in node_delta or nid not in nodes or nb not in nodes:   # longo da propria viga (sem entortar)
+                continue
+            ux, uy = nodes[nid].x - nodes[nb].x, nodes[nid].y - nodes[nb].y
+            L = (ux * ux + uy * uy) ** 0.5
+            if L < 1e-9:
+                continue
+            t = (dx * ux + dy * uy) / (L * L)
+            mx, my = t * ux, t * uy
+            ok = True                                       # nenhuma outra viga do no pode entortar
+            for b2 in node_beams.get(nid, ()):
+                k = b2.axis.index(nid)
+                for j in (k - 1, k + 1):
+                    if 0 <= j < len(b2.axis) and b2.axis[j] in nodes:
+                        vx, vy = nodes[nid].x - nodes[b2.axis[j]].x, nodes[nid].y - nodes[b2.axis[j]].y
+                        lv = (vx * vx + vy * vy) ** 0.5
+                        if lv > 1e-9 and abs(mx * vy - my * vx) / lv > 0.001:
+                            ok = False
+            if ok:
+                node_delta[nid] = (mx, my)
         changes.append(ChangeRecord(cid, "axis", f"({fmt(col.centroid.x)}, {fmt(col.centroid.y)})",
                                     f"({fmt(columns[cid].centroid.x)}, {fmt(columns[cid].centroid.y)})",
                                     f"Eixo do pilar alinhado ao pavimento de referencia (dx={fmt(dx)}, dy={fmt(dy)}); "
@@ -95,6 +132,45 @@ def align_columns_to_reference(model: StructuralModel, reference: dict[str, Colu
     if shifted:
         diag.info("MULTI-I-ALIGNED", f"{shifted} pilar(es) transladado(s) para o eixo do pavimento de referencia",
                   Source.ENGINE)
-    new_model = replace(model, columns=columns, diagnostics=model.diagnostics + diag.as_tuple(),
+    for nid, (dx, dy) in node_delta.items():
+        n = nodes[nid]
+        nodes[nid] = replace(n, x=n.x + dx, y=n.y + dy)
+    if node_delta:
+        diag.info("MULTI-I-BEAM-ENDS", f"{len(node_delta)} ponta(s) de viga apoiada(s) acompanharam o pilar "
+                  "transladado", Source.ENGINE)
+    new_model = replace(model, columns=columns, nodes=nodes, diagnostics=model.diagnostics + diag.as_tuple(),
                         changes=model.changes + tuple(changes))
     return StepResult("align_columns_to_reference", new_model, tuple(changes), diag.as_tuple(), {"shifted": shifted})
+
+
+LOCK_FLAG = "axis-locked"
+
+
+def _thickness(col: Column) -> float:
+    """Espessura que decide a referencia: parede -> menor espessura de lamina; frame -> menor dimensao."""
+    if col.axes:
+        return min(a.thickness for a in col.axes)
+    sec = col.section
+    if isinstance(sec, RectSection):
+        return min(sec.length, sec.width)
+    if isinstance(sec, CircleSection):
+        return sec.diameter
+    xs = [p.x for p in sec.outline]; ys = [p.y for p in sec.outline]
+    return min(max(xs) - min(xs), max(ys) - min(ys))
+
+
+def thinnest_reference(models: dict[str, StructuralModel], config: Config) -> dict[str, Column]:
+    """Pilar -> coluna (eixos derivados) da planta em que a secao e a mais fina (empate: a mais baixa)."""
+    best: dict[str, tuple[float, int, Column]] = {}
+    for k, m in enumerate(models.values()):
+        cols = derive_column_axes(m, config).model.columns
+        for cid, c in cols.items():
+            key = (round(_thickness(c), 3), k)
+            if cid not in best or key < best[cid][:2]:
+                best[cid] = (key[0], k, c)
+    return {cid: v[2] for cid, v in best.items()}
+
+
+def lock_columns(model: StructuralModel, ids: set[str]) -> StructuralModel:
+    cols = {cid: (replace(c, flags=c.flags | {LOCK_FLAG}) if cid in ids else c) for cid, c in model.columns.items()}
+    return replace(model, columns=cols)

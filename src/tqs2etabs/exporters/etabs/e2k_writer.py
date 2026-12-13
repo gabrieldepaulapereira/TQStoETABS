@@ -66,6 +66,8 @@ def write_e2k_text(desc: EtabsDescription, opt: EtabsOptions, file_label: str = 
             put("STORIES - IN SEQUENCE FROM TOP", f'  STORY "{s.name}"  HEIGHT {n(s.height)} SIMILARTO "{s.similar_to}"  ')
         else:
             put("STORIES - IN SEQUENCE FROM TOP", f'  STORY "{s.name}"  HEIGHT {n(s.height)} MASTERSTORY "Yes"  ')
+    if opt.diaphragm:
+        put("DIAPHRAGM NAMES", f'  DIAPHRAGM "{opt.diaphragm}"    TYPE SEMIRIGID')
     put("GRIDS", f'  GRIDSYSTEM "{desc.grid_system}"  TYPE "CARTESIAN"  BUBBLESIZE {n(1.25)} ')
     for g in desc.grids:
         loc = "End" if g.direction == "X" else "Start"
@@ -80,9 +82,21 @@ def write_e2k_text(desc: EtabsDescription, opt: EtabsOptions, file_label: str = 
     put("REBAR DEFINITIONS", f.fixed(T.REBAR_DEFINITIONS))
 
     for s in desc.frame_sections:
-        put("FRAME SECTIONS", f'  FRAMESECTION  "{s.name}"  MATERIAL "{s.material}"  SHAPE "Concrete Rectangular"  '
-                              f'D {n(s.depth)} B {n(s.width)} ')
-        tpl = T.CONCRETE_SECTION_BEAM if s.kind == "Beam" else T.CONCRETE_SECTION_COLUMN
+        if s.shape == "Concrete Circle":
+            put("FRAME SECTIONS", f'  FRAMESECTION  "{s.name}"  MATERIAL "{s.material}"  SHAPE "Concrete Circle"  '
+                                  f'D {n(s.depth)} ')
+        else:
+            put("FRAME SECTIONS", f'  FRAMESECTION  "{s.name}"  MATERIAL "{s.material}"  SHAPE "Concrete Rectangular"  '
+                                  f'D {n(s.depth)} B {n(s.width)} ')
+        if opt.office_modifiers and s.kind == "Beam":
+            if s.name == "DM":
+                put("FRAME SECTIONS", f'  FRAMESECTION  "{s.name}"  AMOD {n(0.1)} A2MOD {n(0.1)} A3MOD {n(0.1)} JMOD {n(0.1)} '
+                                      f'I2MOD {n(0.1)} I3MOD {n(0.1)} MMOD 0 WMOD 0 ')
+            elif opt.beam_i2_mod != 1 or opt.beam_i3_mod != 1:
+                put("FRAME SECTIONS", f'  FRAMESECTION  "{s.name}"  ' + (f'I2MOD {n(opt.beam_i2_mod)} ' if opt.beam_i2_mod != 1 else '')
+                    + (f'I3MOD {n(opt.beam_i3_mod)} ' if opt.beam_i3_mod != 1 else ''))
+        tpl = (T.CONCRETE_SECTION_BEAM if s.kind == "Beam" else
+               T.CONCRETE_SECTION_CIRCLE if s.shape == "Concrete Circle" else T.CONCRETE_SECTION_COLUMN)
         put("CONCRETE SECTIONS", f.fixed(tpl).format(name=s.name))
     for s in desc.shell_sections:
         if s.kind == "Slab":
@@ -91,17 +105,26 @@ def write_e2k_text(desc: EtabsDescription, opt: EtabsOptions, file_label: str = 
         else:
             put("WALL PROPERTIES", f'  SHELLPROP  "{s.name}"  PROPTYPE  "Wall"  MATERIAL "{s.material}"  '
                                    f'MODELINGTYPE "{s.modeling}"  WALLTHICKNESS {n(s.thickness)} ')
+        if opt.office_modifiers:
+            fm = " ".join(f"{k}MOD {{v}}" for k in ("F11", "F22", "F12", "M11", "M22", "M12"))
+            sec = "SLAB PROPERTIES" if s.kind == "Slab" else "WALL PROPERTIES"
+            if s.kind == "Slab" and s.modeling == "Membrane" and opt.membrane_mod != 1:
+                v = n(opt.membrane_mod)
+                put(sec, f'  SHELLPROP  "{s.name}"  ' + fm.format(v=v) + f' V13MOD {v} V23MOD {v} ')
+            elif (s.kind == "Slab" or s.name.endswith("-CR")) and opt.slab_fm_mod != 1:
+                put(sec, f'  SHELLPROP  "{s.name}"  ' + fm.format(v=n(opt.slab_fm_mod)) + ' ')
     for p in desc.piers:
         put("PIER/SPANDREL NAMES ", f'  PIERNAME  "{p}"  ')
 
     for p in desc.points:
-        put("POINT COORDINATES", f'  POINT "{p.name}"  {n(p.x)} {n(p.y)} ')
+        put("POINT COORDINATES", f'  POINT "{p.name}"  {n(p.x)} {n(p.y)} ' + (f"{n(p.dz)} " if p.dz else ""))
     for fr in desc.frames:
         put("LINE CONNECTIVITIES", f'  LINE  "{fr.name}"  {fr.kind}  "{fr.point_i}"  "{fr.point_j}"  '
                                    f'{1 if fr.kind == "COLUMN" else 0}')
     for a in desc.areas:
         pts = "  ".join(f'"{p}"' for p in a.points)
-        flags = "1  1  0  0" if a.kind == "PANEL" else "  ".join("0" for _ in a.points)
+        flags = ("  ".join(str(f) for f in a.flags) if a.flags is not None else
+                 "1  1  0  0" if a.kind == "PANEL" else "  ".join("0" for _ in a.points))
         kind = "FLOOR" if a.kind == "OPENING" else a.kind
         put("AREA CONNECTIVITIES", f'  AREA "{a.name}"  {kind}  {len(a.points)}  {pts}  {flags}  ')
 
@@ -129,16 +152,32 @@ def write_e2k_text(desc: EtabsDescription, opt: EtabsOptions, file_label: str = 
             elif a.kind == "OPENING":
                 put("AREA ASSIGNS", f'  AREAASSIGN  "{a.name}"  "{asg.story}"  OPENING "Yes"  ')
             else:
-                put("AREA ASSIGNS", f'  AREAASSIGN  "{a.name}"  "{asg.story}"  SECTION "{asg.section}"  OBJMESHTYPE "DEFAULT"  '
+                dia = f'DIAPH  "{opt.diaphragm}"  ' if opt.diaphragm else ""
+                put("AREA ASSIGNS", f'  AREAASSIGN  "{a.name}"  "{asg.story}"  SECTION "{asg.section}"  {dia}OBJMESHTYPE "DEFAULT"  '
                                     f'ADDRESTRAINT "No"  CARDINALPOINT "TOP"  TRANSFORMSTIFFNESSFOROFFSETS "No"  ')
 
     patterns = desc.load_patterns or (type("P", (), {"name": "DEAD", "kind": "Dead", "self_weight": 1.0, "mass_factor": 1.0})(),)
     for lp in patterns:
         put("LOAD PATTERNS", f'  LOADPATTERN "{lp.name}"  TYPE  "{lp.kind}"  SELFWEIGHT  {n(lp.self_weight)}')
+    # uniformes repetidas na mesma barra/area, pavimento e padrao viram uma linha so com a soma (o ETABS pode
+    # substituir em vez de somar; parciais TRAPF ficam separadas, como nos e2k do escritorio)
+    uni: dict[tuple[str, str, str], float] = {}
     for ll in desc.line_loads:
-        put("FRAME OBJECT LOADS", f'  LINELOAD  "{ll.frame}"  "{ll.story}"  TYPE "UNIFF"  DIR "GRAV"  LC "{ll.pattern}"  FVAL {n(ll.value)}')
+        if ll.rd_start <= 1e-6 and ll.rd_end >= 1 - 1e-6:
+            uni[(ll.frame, ll.story, ll.pattern)] = uni.get((ll.frame, ll.story, ll.pattern), 0.0) + ll.value
+    for (fr, st, pat), v in uni.items():
+        put("FRAME OBJECT LOADS", f'  LINELOAD  "{fr}"  "{st}"  TYPE "UNIFF"  DIR "GRAV"  LC "{pat}"  FVAL {n(v)}')
+    for ll in desc.line_loads:
+        if ll.rd_start <= 1e-6 and ll.rd_end >= 1 - 1e-6:
+            continue
+        else:
+            put("FRAME OBJECT LOADS", f'  LINELOAD  "{ll.frame}"  "{ll.story}"  TYPE "TRAPF"  DIR "GRAV"  LC "{ll.pattern}"  '
+                f'FSTART {n(ll.value)}  FEND {n(ll.value)}  RDSTART {n(ll.rd_start)}  RDEND {n(ll.rd_end)}')
+    ua: dict[tuple[str, str, str], float] = {}
     for al in desc.area_loads:
-        put("SHELL OBJECT LOADS", f'  AREALOAD  "{al.area}"  "{al.story}"  TYPE "UNIFF"  DIR "GRAV"  LC "{al.pattern}"  FVAL {n(al.value)}')
+        ua[(al.area, al.story, al.pattern)] = ua.get((al.area, al.story, al.pattern), 0.0) + al.value
+    for (ar, st, pat), v in ua.items():
+        put("SHELL OBJECT LOADS", f'  AREALOAD  "{ar}"  "{st}"  TYPE "UNIFF"  DIR "GRAV"  LC "{pat}"  FVAL {n(v)}')
     put("ANALYSIS OPTIONS",
         '  ACTIVEDOF "UX UY UZ RX RY RZ"  ',
         '  MODELHINGESINLINKS "No"  ',

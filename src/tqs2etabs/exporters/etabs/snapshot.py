@@ -143,6 +143,7 @@ class EtabsSnapshot:
     piers: list[str] = field(default_factory=list)
     open_return_code: int = 0
     notes: list[str] = field(default_factory=list)
+    loads: dict[str, list[dict]] = field(default_factory=dict)   # tabelas de carga cruas (padroes, area, barra)
     format: int = SNAPSHOT_FORMAT
 
     # ------------------------------------------------------------- consultas
@@ -194,7 +195,7 @@ class EtabsSnapshot:
             areas=[SArea(**{**a, "xs": tuple(a["xs"]), "ys": tuple(a["ys"]), "zs": tuple(a["zs"])}) for a in d["areas"]],
             restraints=[SRestraint(**{**r, "dofs": tuple(r["dofs"])}) for r in d["restraints"]],
             piers=list(d["piers"]), open_return_code=d.get("open_return_code", 0),
-            notes=list(d.get("notes", [])),
+            notes=list(d.get("notes", [])), loads=dict(d.get("loads", {})),
         )
 
     @classmethod

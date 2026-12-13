@@ -44,7 +44,8 @@ class LdfMaterial:
 @dataclass(frozen=True, slots=True)
 class LdfAxisNode:
     node: int
-    qualifier: str | None        # 'P3', 'N', 'AV17', 'RV5' ou None
+    qualifier: str | None        # 'P3', 'N', 'AV17', 'RV5', 'B' (balanco), 'RP12' (recebe pilar) ou None
+    dfs: float | None = None     # DFS do no (cm) em viga inclinada (PSUP/PINF)
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +56,8 @@ class LdfBeamGeometry:
     release_end: bool            # ARD
     unknown_tokens: tuple[str, ...] = ()
     line: int = 0
+    title: str | None = None     # titulo opcional ('VF4', 'OUT3-1')
+    inclined: str | None = None  # 'PSUP'/'PINF': viga inclinada (rampa), DFS por no
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +67,7 @@ class LdfColumnGeometry:
     status: str | None          # CON = continua, NAS = nasce neste piso, MOR = morre neste piso
     flags: tuple[str, ...]      # CORTINA, FURADO, ...
     line: int = 0
+    title: str | None = None    # titulo opcional do pilar ('PT1'), antes do no
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,12 +103,17 @@ class LdfBeamDimensions:
     volume_cm3: float | None = None
     unknown_tokens: tuple[str, ...] = ()
     line: int = 0
+    attrs: dict = field(default_factory=dict)   # EXC, TOR, INE, ... (informativos)
 
 
 @dataclass(frozen=True, slots=True)
 class LdfColumnDimensions:
     name: str
-    kind: str                            # 'R' ou 'G'
+    kind: str                            # 'R', 'G' ou 'C' (circular)
+    diameter_cm: float | None = None     # C
+    inclined: bool = False               # INCLINADO (pilar inclinado: exportado vertical, NEEDS_REVIEW)
+    springs: tuple[tuple[str, float], ...] = ()   # ELA RX|RY|RZ|TX|TY|TZ <k> (apoio elastico na base)
+    flags: tuple[str, ...] = ()          # PUNCAO etc. (sem efeito geometrico)
     length_cm: float | None = None       # R
     width_cm: float | None = None        # R
     angle_deg: float | None = None       # R
@@ -165,3 +174,4 @@ class LdfDocument:
     diagnostics: tuple[Diagnostic, ...]
     source_path: str | None = None
     extra: dict[str, str] = field(default_factory=dict)
+    holes: tuple[RawPolygon, ...] = ()     # BURACO (aberturas de laje), em cm

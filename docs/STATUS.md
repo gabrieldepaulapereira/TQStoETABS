@@ -3,7 +3,7 @@
 > Ponto único de retomada do projeto (inclusive em outra máquina/conta). Resume **onde estamos**, **as
 > decisões já tomadas** e **o plano daqui pra frente**. Detalhe completo em:
 > [PROJECT_AUDIT.md](PROJECT_AUDIT.md) · [DESKTOP_ARCHITECTURE.md](DESKTOP_ARCHITECTURE.md) ·
-> [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). Última atualização: **2026-12-12**.
+> [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). Última atualização: **2026-12-13**.
 
 ## 1. Onde estamos
 
@@ -109,6 +109,13 @@ cd desktop && pnpm install && pnpm tauri dev
 # Gerar o instalador (precisa de Node+pnpm, Rust e pyinstaller)
 python tools/build_desktop.py        # --motor só o exe; --app só o instalador
 ```
+
+- **Calibracao com o criterio do escritorio (2026-12-13):** ortogonalizacao, paredes poligonais, lajes com bico,
+  diagonais de pavimento rigido, cargas (DIP/ARE/alvenaria/DM/FACADE/LIVE x RLIVE), diafragma SRD, modificadores,
+  articulacoes (parede-parede) e limite de viga-parede. Tabela em OFFICE_ETABS_PATTERNS.md (secao 2026-12-13).
+  160 testes. Validacao no ETABS 23.3.1: ver relatorio da noite (scratchpad `reports_v5`).
+
+- 2026-12-13: cargas nomeadas do TQS (TABCAR.DAT) lidas; alvenaria leve conservada na média; laje com bico corrige até 2 vértices. Contexto completo em docs/CONTEXTO_2026-12-13.md.
 
 ## 6. Próximos passos imediatos
 

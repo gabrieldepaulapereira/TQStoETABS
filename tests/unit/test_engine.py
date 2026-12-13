@@ -191,11 +191,21 @@ def test_end_extension_to_wall_axis_and_frame_centroid():
 
 
 def test_end_extension_exceeding_max_is_error_not_correction():
+    """No 30 cm FORA da face da parede (BASE v=-30): extensao 0,45 > max 0,10 -> erro, nao corrige."""
     cfg = Config(tolerances=Tolerances(max_end_extension=0.10))
-    res = run_engine(_model(LDF_EXTEND, cfg), cfg)
+    res = run_engine(_model(LDF_EXTEND.replace("P1 R 300/30 ANG 90 BASE 150,0", "P1 R 300/30 ANG 90 BASE 150,-30"), cfg), cfg)
     assert res.has_errors
     assert "ALIGN-E-EXTENSION-EXCEEDS-MAX" in _codes(res, Level.ERROR)
     assert res.model.node("N1").x == pytest.approx(0.15)   # nao movido
+
+
+def test_end_extension_inside_column_ignores_max():
+    """No na face do pilar: a extensao ate o eixo fica dentro do pilar -> sempre corrigida (viga no eixo),
+    mesmo acima de max_end_extension (pilares grandes/circulares)."""
+    cfg = Config(tolerances=Tolerances(max_end_extension=0.10))
+    res = run_engine(_model(LDF_EXTEND, cfg), cfg)
+    assert "ALIGN-E-EXTENSION-EXCEEDS-MAX" not in _codes(res, Level.ERROR)
+    assert res.model.node("N1").x == pytest.approx(0.0)
 
 
 LDF_ECCENTRIC = """\
@@ -216,9 +226,14 @@ FIM
 
 def test_frame_column_eccentric_beam_warns():
     """Viga a 10 cm do centroide do pilar-frame: aviso de junta nao conectada, sem correcao."""
-    res = run_engine(_model(LDF_ECCENTRIC), Config())
+    cfg = Config(policy=ModelingPolicy(axis_snap=False))
+    res = run_engine(_model(LDF_ECCENTRIC, cfg), cfg)
     assert "ALIGN-W-ECCENTRIC" in _codes(res, Level.WARNING)
     assert res.model.node("N1").y == pytest.approx(1.6)
+    # com o eixo comum (padrao do escritorio) a viga vai para o eixo do pilar, com log
+    res = run_engine(_model(LDF_ECCENTRIC), Config())
+    assert res.model.node("N1").y == pytest.approx(1.5)
+    assert any(c.rule == "office-common-axis" for c in res.model.changes)
 
 
 LDF_MERGE = """\
@@ -398,7 +413,7 @@ def test_wall_end_snap_moves_beam_line():
     assert res.step("snap_beams_to_wall_ends").stats["beams_moved"] >= 1
     assert m.node("N1").y == 3.0 and m.node("N2").y == 3.0           # linha da V1 na ponta de P1 (y = 3,00)
     assert any(c.rule.endswith("wall-end-snap") for c in m.changes)
-    cfg = Config(tolerances=Tolerances(wall_end_snap=0.05))
+    cfg = Config(tolerances=Tolerances(wall_end_snap=0.05), policy=ModelingPolicy(axis_snap=False))
     res2 = run_engine(_model(text, cfg), cfg)
     assert res2.model.node("N1").y == 2.91
 

@@ -15,7 +15,7 @@ from dataclasses import replace
 from ..domain.config import Config
 from ..domain.diagnostics import ChangeRecord, DiagnosticCollector, Level, Source
 from ..domain.elements import AxisSegment, Beam, Column, ColumnKind, Node, SupportKind
-from ..domain.geometry import Point
+from ..domain.geometry import Point, distance_point_to_polygon_boundary, point_in_polygon
 from ..domain.model import StructuralModel
 from .common import StepResult, fmt, fmt_pt, round_to
 
@@ -196,10 +196,23 @@ def extend_beam_ends(model: StructuralModel, config: Config) -> StepResult:
                 diag.warning("ALIGN-W-ECCENTRIC", f"{beam.id} no {sup.node_id}: eixo da viga passa a {fmt(ecc)} m "
                              f"do eixo do pilar-frame {col.id} (junta nao conectada)", Source.ENGINE,
                              refs=(beam.id, col.id), eccentricity=ecc)
-            if d > tolc.max_end_extension:
+            inside = (point_in_polygon(node, col.outline)
+                      or distance_point_to_polygon_boundary(node, col.outline) <= tolc.beam_column_snap)
+            if d > tolc.max_end_extension and inside and any(
+                    sup.node_id in ob.axis[1:-1] for ob in model.beams.values() if ob.id != beam.id):
+                # no ja dentro do pilar, mas e no intermediario de outra viga: arrastar alem do limite entortaria
+                # aquela viga (CN Brava V31/V19: 2,31 m) -> fica onde esta, ja conectado ao pilar
+                diag.warning("ALIGN-W-INSIDE-SHARED", f"{beam.id} no {sup.node_id}: ja dentro de {col.id}; eixo a "
+                             f"{fmt(d)} m, mas o no e intermediario de outra viga: nao movido", Source.ENGINE,
+                             refs=(beam.id, col.id), distance=d)
+                continue
+            # pilar transladado pela prumada (eixo da secao mais fina / voto): a viga pode ir ate o novo eixo
+            # (o mesmo movimento que o motor ja aceitou na planta sem trava, limitado por axis_snap_max)
+            max_ext = tolc.max_end_extension + (config.policy.axis_snap_max if "axis-locked" in col.flags else 0.0)
+            if d > max_ext and not inside:
                 diag.error("ALIGN-E-EXTENSION-EXCEEDS-MAX",
                            f"{beam.id} no {sup.node_id}: extensao {fmt(d)} m ate o eixo de {col.id} excede "
-                           f"max_end_extension={tolc.max_end_extension}; nao corrigida", Source.ENGINE,
+                           f"max_end_extension={fmt(max_ext)}; nao corrigida", Source.ENGINE,
                            refs=(beam.id, col.id), distance=d)
                 continue
             proposals.setdefault(sup.node_id, []).append((target, d, col.id, beam.id))

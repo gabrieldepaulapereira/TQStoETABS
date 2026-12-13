@@ -86,3 +86,25 @@ restricao (7/20). **Nenhum engaste 111111.**
 2. **Propriedades de analise** (diafragma, modificadores, apoio, massa, P-Delta, modal, sequencia,
    padroes/combinacoes): sao do **template do escritorio** (Fase 3). O conversor so precisa nomear secoes e
    materiais no padrao `B/LB/C/W/S/MAT-C##` para o template casar.
+
+## Calibracao com 10 modelos (2026-12-13) — aplicada no conversor
+
+Medida comparando o gerado com os modelos do escritorio (NT, GPB, GPA, NEX, NF, MAR e os exemplos GT, CNA,
+Flamboyant, Central), por pavimento e por barra. Scripts no scratchpad (`ana/`).
+
+| Tema | O que o escritorio faz | O que o conversor faz agora |
+|---|---|---|
+| Ortogonalizacao | viga pouco inclinada vira reta; pilar movido 20–40 cm (melhor que reduzir a secao) | `orthogonalize` (<= 6 graus, <= 0,40 m), log `office-orthogonalize` por no/pilar; nao colapsa laje |
+| Laje com bico no TQS | (contorno que cruza nao entra no ETABS) | tira 1 vertice se desfaz o cruzamento com <= 2% de area (`EXP-W-SLAB-SPIKE-REMOVED`) |
+| Parede poligonal sem LAMINAS | eixo pela forma | girada/T/cruz: decompoe no referencial dominante; trapezio/curva: retangulo equivalente (`AXES-W-APPROX`) |
+| Diagonais de pavimento rigido (GT) | parede -CR por vao (W60-C70-CR) | X/V inclinadas (PSUP/PINF) no mesmo vao -> 1 parede -CR |
+| Viga-parede -CR | h >= ~2 m (CNA deixa 40x195 como barra) | `shell_beam_min_depth` 1,95 -> 2,00 |
+| Diafragma | SRD semirrigido em todas as lajes (10/10) | `DIAPH "SRD"` em toda laje; o template prevalece se definir |
+| Modificadores | vigas I33 0,5 (10/10) e I22 0,5 (6/10); laje f/m 0,5; membrana 0,1 (+V); -CR f/m 0,5; DM 0,1 e sem massa/peso | iguais, na secao (o template prevalece se tiver a secao) |
+| Articulacao | T 94–97%; parede perpendicular 80–97% (inclusive parede-parede); pilar-frame e parede no plano ~0% | `wall_to_wall_continuous = false`; concordancia por barra 81% -> 82,4% |
+| Cargas: padroes | DEAD, SDL, FACADE (GPB: FCD), LIVE (areas comuns 3,0), RLIVE (apartamento 1,4–1,5) | os mesmos; `live_nr_min = 2,5` kN/m2 decide LIVE x RLIVE; viga de borda -> FACADE |
+| Cargas: valores | NT 1 tf = 10 kN; GPB 9,81 | `tf_to_kn = 10` |
+| Alvenaria | viga: mesma carga em SDL; laje: media do pavimento nas lajes com alvenaria | DIP em viga -> carga parcial (TRAPF); DIP em laje: sobre viga -> viga; bordo livre -> viga DM; interior -> media (>= 0,5 kN/m2) |
+| Regiao de carga (ARE) | — | carga nos paineis pela area de intersecao (forca conservada) |
+
+Resultado de cargas no NT (tipos): SDL+FACADE -4% a +5%, acidental -2% a +8% do escritorio.

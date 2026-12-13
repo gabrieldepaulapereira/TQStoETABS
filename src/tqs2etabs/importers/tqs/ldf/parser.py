@@ -23,8 +23,12 @@ _BEAM_RE = re.compile(r"V\d+")
 _COL_RE = re.compile(r"P\d+")
 _SLAB_RE = re.compile(r"L\d+")
 _AXIS_TOKEN_RE = re.compile(r"^(\d+)([A-Z]+\d*)?$")
-_AXIS_QUAL_RE = re.compile(r"^(N|P\d+|AV\d+|RV\d+)$")
-_SLAB_QUAL_RE = re.compile(r"^(LIV|P\d+)$")
+_AXIS_QUAL_RE = re.compile(r"^(N|B|P\d+|AV\d+|RV\d+|RP\d+|CV\d+)$")
+_SLAB_QUAL_RE = re.compile(r"^(LIV|P\d+|ENG|APO)$")
+# atributos de dimensoes sem efeito na geometria do ETABS: palavra -> no. de argumentos (None = numeros seguintes)
+_BEAM_ATTR_ARGS = {"EXC": 1, "TOR": 1, "INE": 5, "NBC": 0, "FAI": 0, "PAX": 1}
+_COL_ATTR_ARGS = {"TRV": 2, "HFUN": 1, "APO": 1, "FUNDACAO": None}
+_SLAB_DIM_ATTR_ARGS = {"PAX": 1}
 
 # Secoes de primeiro nivel que abrem um bloco terminado por FIM.
 _BLOCK_SECTIONS = {"TSECOES", "TMATERIAIS", "GEOMETRIA", "DIMENSOES", "CARGAS",
@@ -42,11 +46,15 @@ class _Parser:
     def __init__(self, text: str, source_path: str | None) -> None:
         self.text = text
         self.source_path = source_path
+        self._tabcar: dict[str, tuple[float, float]] | None = None
         self.diag = DiagnosticCollector()
         self.header = self._parse_header(text)
         self.scale: float | None = None
         self.ctor = None
         self.nodes: dict[int, tuple[float, float]] = {}
+        self.ribs = 0
+        self.capitals = 0
+        self.holes: list[tuple[tuple[float, float], ...]] = []
         self.beams: dict[str, LdfBeamGeometry] = {}
         self.columns: dict[str, LdfColumnGeometry] = {}
         self.slabs: dict[str, LdfSlabGeometry] = {}
@@ -206,27 +214,60 @@ class _Parser:
                 self.nodes[nid] = parse_pair(tok[1])
             elif _BEAM_RE.fullmatch(head) and len(tok) > 1 and tok[1].upper() == "EIXO":
                 self._beam_geometry(tok, line)
-            elif _COL_RE.fullmatch(head) and len(tok) > 1 and tok[1].isdigit():
+            elif (_BEAM_RE.fullmatch(head) and len(tok) > 2 and tok[1].startswith("'")
+                  and tok[2].upper() == "EIXO"):                      # V104 'VF4' EIXO ...: titulo opcional
+                self._beam_geometry([tok[0]] + tok[2:], line, title=unquote(tok[1]))
+            elif _COL_RE.fullmatch(head) and len(tok) > 1 and (tok[1].isdigit() or (
+                    tok[1].startswith("'") and len(tok) > 2 and tok[2].isdigit())):
+                title = None
+                if tok[1].startswith("'"):           # P1 'PT1' 1 CON: titulo opcional antes do no
+                    title = unquote(tok[1])
+                    tok = [tok[0]] + tok[2:]
                 status = tok[2].upper() if len(tok) > 2 else None
-                if status not in (None, "CON", "NAS", "MOR"):
+                if status not in (None, "CON", "NAS", "MOR", "FUNDACAO"):
                     self._warn("PARSE-W-COLUMN-STATUS", f"Pilar {head}: status desconhecido '{status}'", line)
                 self.columns[head] = LdfColumnGeometry(
                     name=head, node=int(tok[1]), status=status,
-                    flags=tuple(t.upper() for t in tok[3:]), line=line.number)
+                    flags=tuple(t.upper() for t in tok[3:]), line=line.number, title=title)
             elif _SLAB_RE.fullmatch(head) and "AREA" in [t.upper() for t in tok]:
                 self._slab_geometry(tok, line)
+            elif _COL_RE.fullmatch(head) or _BEAM_RE.fullmatch(head) or _SLAB_RE.fullmatch(head):
+                # elemento estrutural que nao conseguimos ler: perde-se geometria -> erro, nunca silencioso
+                self.diag.error("PARSE-E-ELEMENT", f"Elemento {head} nao reconhecido em GEOMETRIA (nao sera "
+                                f"exportado): '{line.text}'", Source.PARSER, location=self._loc(line))
+            elif head.upper() == "BURACO":
+                self._hole(line)
+            elif head.upper() == "CAPITEL":
+                self.capitals += 1               # capitel de laje lisa: nao modelado no ETABS
+            elif head.upper().startswith("VNERV"):
+                self.ribs += 1                  # nervura de laje nervurada (desenho): sem elemento no ETABS
             else:
                 self._warn("PARSE-W-GEOMETRIA", f"Linha nao reconhecida em GEOMETRIA: '{line.text}'", line)
 
-    def _beam_geometry(self, tok: list[str], line: LogicalLine) -> None:
+    def _beam_geometry(self, tok: list[str], line: LogicalLine, title: str | None = None) -> None:
         axis: list[LdfAxisNode] = []
         unknown: list[str] = []
         rel_start = rel_end = False
+        inclined = None
         rest = tok[2:]
         i = 0
         while i < len(rest):
             t = rest[i]
             up = t.upper()
+            if up in ("PSUP", "PINF") and not axis:              # viga inclinada: DFS por no
+                inclined = up
+                i += 1
+                continue
+            if up == "DFS" and i + 1 < len(rest) and is_number(rest[i + 1]) and axis:
+                axis[-1] = replace(axis[-1], dfs=float(rest[i + 1]))
+                i += 2
+                continue
+            if up == "PF" and i + 5 < len(rest) and all(is_number(x) for x in rest[i + 1:i + 6]):
+                i += 6                                           # PF a b c d e (NEEDS_REVIEW: sem efeito)
+                continue
+            if up == "PLA" and i + 2 < len(rest) and is_number(rest[i + 1]) and is_number(rest[i + 2]):
+                i += 3                                           # PLA a b (NEEDS_REVIEW: sem efeito)
+                continue
             m = _AXIS_TOKEN_RE.match(t)
             if m:
                 nid = int(m.group(1))
@@ -256,7 +297,28 @@ class _Parser:
                        tokens=unknown)
         if len(axis) < 2:
             self._warn("PARSE-W-BEAM-AXIS", f"Viga {tok[0]} com menos de 2 nos no eixo", line)
-        self.beams[tok[0]] = LdfBeamGeometry(tok[0], tuple(axis), rel_start, rel_end, tuple(unknown), line.number)
+        self.beams[tok[0]] = LdfBeamGeometry(tok[0], tuple(axis), rel_start, rel_end, tuple(unknown), line.number,
+                                             title=title, inclined=inclined)
+
+    def _hole(self, line: LogicalLine) -> None:
+        """BURACO n1; n2; ...; n1; NVD k  (nos) ou  BURACO x,y; x,y; ...; NVD k  (coordenadas, cm)."""
+        body = line.text.split(None, 1)[1] if len(line.text.split(None, 1)) > 1 else ""
+        body = re.split(r"\bNVD\b", body, flags=re.I)[0]
+        pts: list[tuple[float, float]] = []
+        for part in (p.strip() for p in body.split(";")):
+            if not part:
+                continue
+            if is_pair(part):
+                pts.append(parse_pair(part))
+            elif part.isdigit() and int(part) in self.nodes:
+                pts.append(self.nodes[int(part)])
+            else:
+                self._warn("PARSE-W-HOLE", f"BURACO com ponto nao interpretado '{part}'", line)
+                return
+        if len(pts) > 1 and pts[0] == pts[-1]:
+            pts.pop()
+        if len(pts) >= 3:
+            self.holes.append(tuple(pts))
 
     def _slab_geometry(self, tok: list[str], line: LogicalLine) -> None:
         ups = [t.upper() for t in tok]
@@ -278,6 +340,22 @@ class _Parser:
             t = rest[i]
             if t.upper() == "ANG":
                 angle = float(rest[i + 1]) if i + 1 < len(rest) and is_number(rest[i + 1]) else None
+                i += 2
+                continue
+            # lance de escada: INC + 7 numeros (geometria do lance), DFS por vertice, IDENTESC 'id'.
+            # Sem isso os numeros inteiros do INC eram lidos como vertices (contorno cruzado).
+            if t.upper() == "INC" and i + 7 < len(rest) and all(is_number(x) for x in rest[i + 1:i + 8]):
+                flags.append("INC")
+                i += 8
+                continue
+            if t.upper() == "DFS" and i + 1 < len(rest) and is_number(rest[i + 1]):
+                i += 2
+                continue
+            if t.upper() == "PAR" and i + 1 < len(rest) and is_number(rest[i + 1]):   # ENG PAR k (engaste parcial)
+                i += 2
+                continue
+            if t.upper() == "IDENTESC" and i + 1 < len(rest):
+                flags.append("IDENTESC")
                 i += 2
                 continue
             if t.isdigit():
@@ -317,7 +395,7 @@ class _Parser:
                 pending_laminas = None
             if _BEAM_RE.fullmatch(head):
                 self._beam_dims(tok, line)
-            elif _COL_RE.fullmatch(head) and len(tok) > 1 and tok[1].upper() in ("R", "G"):
+            elif _COL_RE.fullmatch(head) and len(tok) > 1 and tok[1].upper() in ("R", "G", "C"):
                 self._column_dims(tok, line)
             elif up == "PSU" and len(tok) > 2:
                 name = "P" + tok[1]
@@ -350,6 +428,7 @@ class _Parser:
     def _beam_dims(self, tok: list[str], line: LogicalLine) -> None:
         sections: list[LdfBeamSection] = []
         unknown: list[str] = []
+        attrs: dict[str, tuple[float, ...]] = {}
         plan_area = volume = None
         i = 1
         while i < len(tok):
@@ -366,6 +445,11 @@ class _Parser:
                 else:
                     unknown.append("DFS-sem-secao")
                 i += 2
+            elif up == "CPX":                   # marcacao de desenho/detalhamento, sem efeito
+                i += 1
+            elif up in _BEAM_ATTR_ARGS and all(is_number(x) for x in tok[i + 1:i + 1 + _BEAM_ATTR_ARGS[up]]):
+                attrs[up] = tuple(float(x) for x in tok[i + 1:i + 1 + _BEAM_ATTR_ARGS[up]])   # EXC: viga no eixo
+                i += 1 + _BEAM_ATTR_ARGS[up]
             elif up == "VOL" and i + 2 < len(tok) and is_number(tok[i + 1]) and is_number(tok[i + 2]):
                 plan_area, volume = float(tok[i + 1]), float(tok[i + 2])
                 i += 3
@@ -374,7 +458,8 @@ class _Parser:
                 i += 1
         if unknown:
             self._warn("PARSE-W-BEAM-DIM-TOKEN", f"Tokens nao interpretados em {tok[0]}: {unknown}", line, tokens=unknown)
-        self.beam_dims[tok[0]] = LdfBeamDimensions(tok[0], tuple(sections), plan_area, volume, tuple(unknown), line.number)
+        self.beam_dims[tok[0]] = LdfBeamDimensions(tok[0], tuple(sections), plan_area, volume, tuple(unknown), line.number,
+                                                   attrs=attrs)
 
     def _column_dims(self, tok: list[str], line: LogicalLine) -> None:
         name = tok[0]
@@ -385,8 +470,18 @@ class _Parser:
         polygon = None
         dsc = None
         fck = None
+        diameter = None
+        inclined = False
+        springs: list[tuple[str, float]] = []
+        cflags: list[str] = []
         i = 2
-        if kind == "R":
+        if kind == "C":
+            if i < len(tok) and is_number(tok[i]):
+                diameter = float(tok[i])
+                i += 1
+            else:
+                self._warn("PARSE-W-COLUMN-DIM", f"Pilar {name} C sem diametro", line)
+        elif kind == "R":
             if i < len(tok) and "/" in tok[i]:
                 a, b = tok[i].split("/")
                 length, width = float(a), float(b)
@@ -417,6 +512,25 @@ class _Parser:
             elif up == "FCK" and i + 1 < len(tok):
                 fck = unquote(tok[i + 1])
                 i += 2
+            elif up == "INCLINADO":
+                inclined = True
+                i += 1
+            elif up in _COL_ATTR_ARGS:
+                n = _COL_ATTR_ARGS[up]
+                j = i + 1
+                if n is None:
+                    while j < len(tok) and is_number(tok[j]):
+                        j += 1
+                else:
+                    j = i + 1 + n
+                cflags.append(up)
+                i = j
+            elif up == "ELA" and i + 2 < len(tok) and is_number(tok[i + 2]):
+                springs.append((tok[i + 1].upper(), float(tok[i + 2])))
+                i += 3
+            elif up in ("PUNCAO",):
+                cflags.append(up)
+                i += 1
             else:
                 unknown.append(t)
                 i += 1
@@ -424,7 +538,8 @@ class _Parser:
             self._warn("PARSE-W-COLUMN-DIM-TOKEN", f"Tokens nao interpretados em {name}: {unknown}", line, tokens=unknown)
         self.column_dims[name] = LdfColumnDimensions(
             name=name, kind=kind, length_cm=length, width_cm=width, angle_deg=angle, base=base,
-            polygon=polygon, dsc=dsc, fck=fck, unknown_tokens=tuple(unknown), line=line.number)
+            polygon=polygon, dsc=dsc, fck=fck, unknown_tokens=tuple(unknown), line=line.number,
+            diameter_cm=diameter, inclined=inclined, springs=tuple(springs), flags=tuple(cflags))
 
     def _slab_dims(self, tok: list[str], line: LogicalLine) -> None:
         thickness = float(tok[1])
@@ -441,6 +556,10 @@ class _Parser:
             elif up == "BALANCO":
                 cantilever = True
                 i += 1
+            elif up == "PROTENDIDA":            # laje protendida: sem efeito na geometria do ETABS
+                i += 1
+            elif up in _SLAB_DIM_ATTR_ARGS:
+                i += 1 + _SLAB_DIM_ATTR_ARGS[up]
             elif up == "LARM":
                 larm = tok[i + 1:]
                 break
@@ -453,6 +572,29 @@ class _Parser:
                                                    tuple(unknown), line.number)
 
     # ----------------------------------------------------------- CARGAS
+    def _load_value(self, tok: list[str], line: LogicalLine) -> float:
+        """Numero, ou carga nomeada da tabela do TQS: 'NOME' [PERM|ACID] [* fator[*fator]] (TABCAR.DAT)."""
+        if tok and not tok[0].startswith("'"):
+            return float(tok[0])
+        name = tok[0].strip("'").upper()
+        qual = tok[1].upper() if len(tok) > 1 and tok[1].upper() in ("PERM", "ACID") else ""
+        factor = 1.0
+        rest = tok[2 if qual else 1:]
+        if rest and rest[0] == "*":
+            for f in " ".join(rest[1:]).replace(" ", "").split("*"):
+                if f:
+                    factor *= float(f)
+        if self._tabcar is None:
+            from ..tabcar import find_tabcar
+            self._tabcar = find_tabcar(self.source_path)
+        if name not in self._tabcar:
+            self._warn("PARSE-W-LOAD-NAME", f"Carga nomeada '{name}' sem tabela TABCAR.DAT na pasta do edificio: "
+                       "valor 0 (carga perdida)", line)
+            return 0.0
+        perm, acid = self._tabcar[name]
+        v = perm if qual == "PERM" else acid if qual == "ACID" else perm + acid
+        return v * factor
+
     def _cargas(self, header_tokens: list[str], block: list[LogicalLine]) -> None:
         number = 0
         if len(header_tokens) >= 3 and header_tokens[1].upper() == "CASO" and header_tokens[2].isdigit():
@@ -469,11 +611,12 @@ class _Parser:
             kind = tok[1].upper() if len(tok) > 1 else ""
             try:
                 if kind == "DIS":
-                    items.append(LdfLoadItem(elem, "DIS", float(tok[2]), line=line.number))
+                    items.append(LdfLoadItem(elem, "DIS", self._load_value(tok[2:], line), line=line.number))
                 elif kind == "DIP":
-                    items.append(LdfLoadItem(elem, "DIP", float(tok[4]), (int(tok[2]), int(tok[3])), line=line.number))
+                    items.append(LdfLoadItem(elem, "DIP", self._load_value(tok[4:], line), (int(tok[2]), int(tok[3])),
+                                             line=line.number))
                 elif kind == "ADI":
-                    items.append(LdfLoadItem(elem, "ADI", float(tok[2]), line=line.number))
+                    items.append(LdfLoadItem(elem, "ADI", self._load_value(tok[2:], line), line=line.number))
                 elif kind == "ARE":
                     ups = [t.upper() for t in tok]
                     iv = ups.index("VAL")
@@ -498,13 +641,19 @@ class _Parser:
         for name in self.slabs:
             if name not in self.slab_dims:
                 self.diag.warning("PARSE-W-MISSING-DIM", f"Laje {name} sem DIMENSOES", Source.PARSER, refs=(name,))
+        if self.capitals:
+            self.diag.info("PARSE-I-CAPITALS", f"{self.capitals} capiteis (CAPITEL) nao modelados", Source.PARSER)
+        if self.ribs:
+            self.diag.info("PARSE-I-RIBS", f"{self.ribs} linhas VNERV (nervuras de laje nervurada) ignoradas: "
+                           "a laje entra como casca de espessura equivalente", Source.PARSER)
         return LdfDocument(
             header=self.header, scale=self.scale, ctor=self.ctor, nodes=self.nodes,
             beams=self.beams, columns=self.columns, slabs=self.slabs,
             beam_dims=self.beam_dims, column_dims=self.column_dims, slab_dims=self.slab_dims,
             load_cases=tuple(self.load_cases), catalog_sections=tuple(self.catalog),
             materials=tuple(self.materials), sections_seen=tuple(self.sections_seen),
-            diagnostics=self.diag.as_tuple(), source_path=self.source_path, extra=self.extra)
+            diagnostics=self.diag.as_tuple(), source_path=self.source_path, extra=self.extra,
+            holes=tuple(self.holes))
 
 
 def parse_ldf_text(text: str, source_path: str | None = None) -> LdfDocument:

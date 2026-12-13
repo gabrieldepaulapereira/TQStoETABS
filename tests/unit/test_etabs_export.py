@@ -113,7 +113,7 @@ def test_verify_detects_tampering():
 
 
 def test_releases_and_dot_separator_options():
-    cfg = Config(etabs=EtabsOptions(apply_releases=True, decimal_separator="."))
+    cfg = Config(etabs=EtabsOptions(apply_releases=True, release_rules="tqs", decimal_separator="."))
     model, desc, diags, text = _export(cfg)
     v3 = next(f for f in desc.frames if f.name == "V3")
     assert v3.releases == "M2J M3J"

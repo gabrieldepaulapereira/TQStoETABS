@@ -25,10 +25,12 @@ class PisoDefinition:
     height: float                # pe-direito (m)
     plan_tag: str
     materials: dict[str, str] = field(default_factory=dict)   # pilares|vigas|lajes -> "C50"
+    name: str | None = None      # nome do story no ETABS ("12-TYP"); None -> "<indice>-<titulo>"
+    tqs_elevation: float | None = None   # cota lida do TQS (a cota adotada vem do acumulado dos PD)
 
     @property
     def story_name(self) -> str:
-        return f"{self.index}-{self.title}"
+        return self.name or f"{self.index}-{self.title}"
 
 
 @dataclass(frozen=True, slots=True)

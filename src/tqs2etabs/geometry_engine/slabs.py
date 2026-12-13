@@ -200,6 +200,14 @@ def _absorb(parent: Slab, child: Slab) -> Slab | None:
     return replace(parent, edges=tuple(new_edges + [parent.edges[i] for i in after]))
 
 
+def _ring_area(slab: Slab, model: StructuralModel) -> float:
+    """Area assinada do contorno (anti-horario > 0)."""
+    return polygon_area_signed([model.node(e.start_node_id).point for e in slab.edges])
+
+
+ABSORB_AREA_TOL = 0.02          # fracao: |merged| deve ser |parent| + |child| (conservacao de area)
+
+
 def absorb_offset_slabs(model: StructuralModel, config: Config) -> StepResult:
     diag = DiagnosticCollector()
     changes: list[ChangeRecord] = []
@@ -207,6 +215,7 @@ def absorb_offset_slabs(model: StructuralModel, config: Config) -> StepResult:
         return StepResult("absorb_offset_slabs", model, (), (), {"absorbed": 0})
     slabs = dict(model.slabs)
     absorbed: list[str] = []
+    rejected: set[tuple[str, str]] = set()
     changed = True
     while changed:
         changed = False
@@ -214,10 +223,24 @@ def absorb_offset_slabs(model: StructuralModel, config: Config) -> StepResult:
             if not (child.is_cantilever or abs(child.top_offset) > 1e-9):
                 continue
             for pid, parent in list(slabs.items()):
-                if pid == cid or parent.is_stair:
+                if pid == cid or parent.is_stair or (cid, pid) in rejected:
                     continue
+                a_parent, a_child = abs(_ring_area(parent, model)), abs(_ring_area(child, model))
+                if a_child > a_parent:
+                    continue                 # a laje-mae e sempre a maior (nunca a grande dentro da pequena)
                 merged = _absorb(parent, child)
                 if merged is None:
+                    continue
+                a_merged = _ring_area(merged, model)
+                expected = a_parent + a_child
+                crossed = (_n_crossings([model.node(e.start_node_id).point for e in merged.edges])
+                           > _n_crossings([model.node(e.start_node_id).point for e in parent.edges]))
+                if a_merged <= 0 or crossed or abs(a_merged - expected) > ABSORB_AREA_TOL * expected + 0.05:
+                    diag.warning("SLAB-W-ABSORB-REJECTED",
+                                 f"{cid} nao absorvida por {pid}: contorno resultante {'cruzado, ' if crossed else ''}com area {a_merged:.2f} m2 "
+                                 f"(esperado {expected:.2f} = {a_parent:.2f} + {a_child:.2f}); lajes mantidas separadas",
+                                 Source.ENGINE, refs=(cid, pid))
+                    rejected.add((cid, pid))
                     continue
                 slabs[pid] = merged
                 del slabs[cid]
@@ -363,6 +386,12 @@ def simplify_slab_outlines(model: StructuralModel, config: Config) -> StepResult
                 new_chain_pts = [nodes[a_id].point, nodes[b_id].point]
             notch_area = polygon_area_signed(notch)
             concave = (notch_area < 0) == ring_ccw
+            if len(notch) >= 4 and _n_crossings(notch) > 0:
+                # cadeia livre em zigue-zague: o "entalhe" se cruza, nao e um furo valido -> contorno mantido
+                diag.info("SLAB-I-NOTCH-KEPT", f"{sid}: bordo livre {a_id}->{b_id} cruza a linha de apoio; "
+                          "contorno mantido como no TQS", Source.ENGINE, refs=(sid,))
+                edges = _mark_chain(edges, chain)
+                continue
             if abs(notch_area) < 1e-9 or not concave:
                 # bordo livre reto ou saliencia convexa: nao mexer; marca como tratado
                 edges = _mark_chain(edges, chain)
@@ -376,8 +405,10 @@ def simplify_slab_outlines(model: StructuralModel, config: Config) -> StepResult
                 new_edges = [SlabEdge(a_id, b_id, prev_e.support, prev_e.ref_id)]
             keep = [edges[i] for i in range(n) if i not in set(chain)]
             # reinsere na posicao da cadeia
-            pos = chain[0] if chain[0] < chain[-1] else 0
-            if chain[0] < chain[-1]:
+            # (cadeia de 1 bordo: chain[0] == chain[-1] -> nao e ciclica; antes caia no ramo ciclico e
+            #  reinseria no inicio, desencadeando o contorno)
+            pos = chain[0] if chain[0] <= chain[-1] else 0
+            if chain[0] <= chain[-1]:
                 edges = keep[:pos] + new_edges + keep[pos:]
             else:  # cadeia ciclica: keep comeca apos a cadeia
                 edges = new_edges + keep
@@ -480,3 +511,85 @@ def _mark_chain(edges: list[SlabEdge], chain: list[int]) -> list[SlabEdge]:
 
 def model_with(model: StructuralModel, nodes: dict[str, Node]) -> StructuralModel:
     return replace(model, nodes=nodes)
+
+
+# ------------------------------------------------------- (4) reparo de contornos que se cruzam
+RULE_REPAIR = "slab-ring-repair"
+REPAIR_MAX_AREA_FRAC = 0.01      # remocao aceita se |delta area| <= 1% da laje
+REPAIR_MAX_AREA_ABS = 1.0        # ... e <= 1 m2
+
+
+def _cross(a: Point, b: Point, c: Point, d: Point) -> bool:
+    def o(p, q, r):
+        return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)
+    return o(a, b, c) * o(a, b, d) < -1e-12 and o(c, d, a) * o(c, d, b) < -1e-12
+
+
+def _n_crossings(pts: list[Point]) -> int:
+    n = len(pts)
+    k = 0
+    for i in range(n):
+        for j in range(i + 2, n):
+            if i == 0 and j == n - 1:
+                continue
+            if _cross(pts[i], pts[(i + 1) % n], pts[j], pts[(j + 1) % n]):
+                k += 1
+    return k
+
+
+def repair_slab_rings(model: StructuralModel, config: Config) -> StepResult:
+    """Os passos que movem nos de viga (ponta de parede, trim, fusao) podem dobrar o contorno de uma laje
+    que usa o mesmo no (o TQS original nao se cruza). Remove, um a um, o vertice cuja retirada reduz os
+    cruzamentos com a menor variacao de area, dentro de um limite; fora dele mantem e reporta erro."""
+    diag = DiagnosticCollector()
+    changes: list[ChangeRecord] = []
+    slabs = dict(model.slabs)
+    repaired = failed = 0
+    for sid, slab in model.slabs.items():
+        edges = list(slab.edges)
+        pts = [model.node(e.start_node_id).point for e in edges]
+        if len(pts) < 4 or _n_crossings(pts) == 0:
+            continue
+        area0 = abs(polygon_area_signed(pts))
+        removed: list[str] = []
+        while True:
+            pts = [model.node(e.start_node_id).point for e in edges]
+            nc = _n_crossings(pts)
+            if nc == 0 or len(edges) <= 3:
+                break
+            best = None
+            for i in range(len(edges)):
+                cand = pts[:i] + pts[i + 1:]
+                c = _n_crossings(cand)
+                if c >= nc:
+                    continue
+                da = abs(abs(polygon_area_signed(cand)) - area0)
+                if best is None or (c, da) < (best[1], best[2]):
+                    best = (i, c, da)
+            if best is None:
+                break
+            i = best[0]
+            prev = (i - 1) % len(edges)
+            removed.append(edges[i].start_node_id)
+            edges[prev] = SlabEdge(edges[prev].start_node_id, edges[i].end_node_id, edges[prev].support, edges[prev].ref_id)
+            del edges[i]
+        pts = [model.node(e.start_node_id).point for e in edges]
+        da = abs(abs(polygon_area_signed(pts)) - area0)
+        if _n_crossings(pts) == 0 and da <= min(REPAIR_MAX_AREA_FRAC * area0, REPAIR_MAX_AREA_ABS):
+            slabs[sid] = replace(slab, edges=tuple(edges))
+            repaired += 1
+            changes.append(ChangeRecord(sid, "outline", f"{len(slab.edges)} vertices (contorno cruzado)",
+                                        f"{len(edges)} vertices", f"vertices {removed} retirados; area {da:.3f} m2",
+                                        RULE_REPAIR, "repair_slab_rings", None, None))
+            diag.warning("SLAB-W-RING-REPAIRED", f"{sid}: contorno se cruzava apos o alinhamento das vigas; vertices "
+                         f"{', '.join(removed)} retirados (variacao de area {da:.3f} m2 de {area0:.2f})",
+                         Source.ENGINE, refs=(sid,))
+        else:
+            failed += 1
+            diag.error("SLAB-E-RING-CROSSED", f"{sid}: contorno se cruza apos o alinhamento das vigas e o reparo "
+                       f"automatico mudaria a area em {da:.3f} m2; mantido (o ETABS pode recusar)",
+                       Source.ENGINE, refs=(sid,))
+    new_model = replace(model, slabs=slabs, diagnostics=model.diagnostics + diag.as_tuple(),
+                        changes=model.changes + tuple(changes))
+    return StepResult("repair_slab_rings", new_model, tuple(changes), diag.as_tuple(),
+                      {"repaired": repaired, "failed": failed})

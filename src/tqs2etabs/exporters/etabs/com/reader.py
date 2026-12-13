@@ -64,6 +64,9 @@ def read_snapshot(session: EtabsSession, source: str, log: Callable[[str], None]
         m = str(r.get("Material"))
         snap.materials[m] = SMaterial(m, kinds.get(m, ""), _num(r.get("E1")), fcs.get(m, 0.0), _num(r.get("UnitWeight")))
     rect = {r.get("Name"): r for r in read_table(sap, "Frame Section Property Definitions - Concrete Rectangular")}
+    for r in read_table(sap, "Frame Section Property Definitions - Concrete Circle"):   # D -> t3 = t2
+        dkey = next((k for k in r if str(k).lower().startswith("diam") or str(k) in ("D", "t3")), None)
+        rect[r.get("Name")] = {**r, "t3": r.get(dkey), "t2": r.get(dkey)}
     for r in read_table(sap, "Frame Section Property Definitions - Summary"):
         nm = str(r.get("Name"))
         rr = rect.get(nm, {})
@@ -134,6 +137,15 @@ def read_snapshot(session: EtabsSession, source: str, log: Callable[[str], None]
         snap.piers = list(unpack(sap.PierLabel.GetNameList(), "PierLabel.GetNameList")[1] or ())
     except Exception:  # noqa: BLE001
         snap.piers = sorted({a.pier for a in snap.areas if a.pier})
+    say("Lendo cargas")
+    for t in ("Load Pattern Definitions", "Area Load Assignments - Uniform", "Frame Load Assignments - Distributed",
+              "Frame Load Assignments - Point", "Area Load Assignments - Uniform to Frame"):
+        try:
+            rows = read_table(sap, t)
+        except Exception:  # noqa: BLE001
+            rows = []
+        if rows:
+            snap.loads[t] = [{str(k): (v if isinstance(v, (int, float)) else str(v)) for k, v in r.items()} for r in rows]
     say(f"Lido: {snap.counts()}")
     return snap
 

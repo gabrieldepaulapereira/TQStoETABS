@@ -18,12 +18,12 @@ def result(ldf_path, lst_path, tmp_path_factory):
 def test_export_counts_and_validation(result):
     assert not result.has_errors
     c = result.description.counts()
-    assert c["beams"] == 40 and c["columns"] == 0 and c["slabs"] == 8 and c["openings"] == 2
-    assert c["piers"] == 8 and c["grids"] == 8
+    assert c["beams"] == 40 and c["columns"] == 0 and c["slabs"] == 10 and c["openings"] == 2   # L1 cortada por 2 vigas internas -> 3 paineis
+    assert c["piers"] == 12 and c["grids"] == 8          # pier por perna: P3 e P6 (U) -> 3 pernas cada
     assert c["walls"] >= 16
     assert {m.name for m in result.description.materials} == {"C40", "C60"}
     assert {s.name for s in result.description.shell_sections} == {
-        "W40-C60", "W50-C60", "W60-C60", "S20-C40-SH", "S14-C40-M"}
+        "W40-C60", "W50-C60", "W60-C60", "S20-C40-SH", "S14-C40-M", "S20-C40-M"}   # L1/L2 do nucleo -> Membrane
     assert result.output_path is not None and result.output_path.exists()
 
 
@@ -32,17 +32,17 @@ def test_e2k_file_content(result):
     assert 'STORY "25 - Tipo"  HEIGHT 3,24 ' in text
     assert 'STORY "BASE"  ELEV 71,53 ' in text
     assert 'GRID "G1"  LABEL "C"  DIR "X"  COORD 16,19 ' in text      # origem no canto inferior esquerdo
-    assert 'GRID "G1"  LABEL "1"  DIR "Y"  COORD 0,15 ' in text
+    assert 'GRID "G1"  LABEL "1"  DIR "Y"  COORD 0 ' in text         # eixo 15,24 = borda (pontas das paredes no eixo comum)
     assert 'AREAASSIGN  "L4-O1"  "25 - Tipo"  OPENING "Yes"  ' in text
     assert 'MATERIAL  "C60"    FC 60000' in text
     assert 'FRAMESECTION  "B18X120-C40"  MATERIAL "C40"  SHAPE "Concrete Rectangular"  D 1,2 B 0,18 ' in text
     assert 'SHELLPROP  "S14-C40-M"  PROPTYPE  "Slab"  MATERIAL "C40"  MODELINGTYPE "Membrane"' in text
     assert 'LINE  "V7-1"  BEAM  "4"  "16"  0' in text          # N15 fundido em N4 (ponta do braco)
     assert 'LINE  "V16"  BEAM  "3"  "4"  0' in text
-    assert 'SECTION "W60-C60"  PIER  "P3"  OBJMESHTYPE' in text
+    assert 'SECTION "W60-C60"  PIER  "P3-2"  OBJMESHTYPE' in text
     assert 'MASTERSTORY "Yes"' in text and text.rstrip().endswith('$ END OF MODEL FILE')
-    assert 'POINT "37"  8,39 9,59 ' in text               # V1 reta no eixo da alma do P3 (origem transladada)
-    assert text.count('RESTRAINT "UX UY UZ RX RY RZ"') == result.description.counts()["restraints"]
+    assert 'POINT "37"  8,39 9,44 ' in text               # V1 reta no eixo da alma do P3 (origem transladada)
+    assert text.count('RESTRAINT "UX UY UZ"') == result.description.counts()["restraints"]
     e2k = read_e2k_text(text, ",")
     assert e2k.stories == {"25 - Tipo": 3.24, "BASE": 71.53}
     assert all(abs(x * 100 - round(x * 100)) < 1e-6 and abs(y * 100 - round(y * 100)) < 1e-6
@@ -75,7 +75,7 @@ def test_frame_policy_export(ldf_path, lst_path, tmp_path):
     cfg = Config(policy=ModelingPolicy(wall_aspect_ratio=10.0))
     res = export_e2k(ldf_path, lst_path, tmp_path / "f.e2k", cfg)
     c = res.description.counts()
-    assert c["columns"] == 4 and c["piers"] == 4            # P1/P2/P5/P7 como frames
+    assert c["columns"] == 4 and c["piers"] == 8            # P1/P2/P5/P7 frames; P3, P4, P6, P8 paredes (P3/P6 com 3 pernas)
     cols = {f.name: f for f in res.description.frames if f.kind == "COLUMN"}
     assert cols["P5"].section == "C176X40-C60" and cols["P5"].angle == 90.0
     assert not any(d.level == Level.ERROR for d in res.diagnostics)
@@ -91,7 +91,7 @@ def test_element_selection_and_e_override(ldf_path, lst_path, tmp_path):
                                       e_overrides={"C60": 42000.0}))
     res = export_e2k(ldf_path, lst_path, tmp_path / "sel.e2k", cfg)
     c = res.description.counts()
-    assert c["beams"] == 0 and c["slabs"] == 0 and c["walls"] >= 16 and c["piers"] == 8
+    assert c["beams"] == 0 and c["slabs"] == 0 and c["walls"] >= 16 and c["piers"] == 12
     assert not any(d.level == Level.ERROR for d in res.diagnostics)
     mats = {m.name: m for m in res.description.materials}
     assert mats["C60"].e_kn_m2 == pytest.approx(42000.0 * 1000.0)
@@ -112,7 +112,7 @@ def test_origin_at_min_corner_and_bounding_grids(ldf_path, lst_path, tmp_path):
 
     res = export_e2k(ldf_path, lst_path, tmp_path / "o.e2k")
     d = res.description
-    assert d.origin_shift == (27.95, -15.09)
+    assert d.origin_shift == (27.95, -15.24)   # pontas de P4/P5/P7/P8 levadas ao eixo 15,24 (eixo comum)
     assert min(p.x for p in d.points) == 0.0 and min(p.y for p in d.points) == 0.0
     assert min(g.coordinate for g in d.grids if g.direction == "X") == 0.0
     assert max(g.coordinate for g in d.grids if g.direction == "X") == max(p.x for p in d.points)
