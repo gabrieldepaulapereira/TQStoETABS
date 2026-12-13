@@ -113,6 +113,18 @@ export interface NotExported {
   code: string;
 }
 
+// Criterios de modelagem configuraveis (knobs que o motor ja aceita via config). Espelha engine S._EXPOSED_ETABS.
+export interface Criteria {
+  default_material: string;   // fck de vigas/lajes quando o TQS nao traz (fallback)
+  diaphragm: string;          // "SRD" (semirrigido) | "" (nenhum)
+  office_modifiers: boolean;  // modificadores de secao do escritorio
+  base_restraint: string;     // "UX UY UZ" (rotulado) | "UX UY UZ RX RY RZ" (engastado)
+  include_columns: boolean;
+  include_beams: boolean;
+  include_slabs: boolean;
+  template_path: string;      // .e2k de referencia ("" = nenhum)
+}
+
 export type JobStatus = "queued" | "running" | "done" | "error" | "cancelled";
 
 export interface Job<T = unknown> {

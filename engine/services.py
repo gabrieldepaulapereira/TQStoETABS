@@ -21,11 +21,31 @@ from tqs2etabs.importers.tqs.building import scan_building
 
 
 # --------------------------------------------------------------- configuracao
-def make_config(decimal_separator: str | None = None) -> Config:
+# knobs da tela de Criterios que o motor ja aceita (nome -> tipo); viram overrides sobre o config/default.toml
+_EXPOSED_ETABS: dict[str, type] = {
+    "default_material": str, "diaphragm": str, "office_modifiers": bool, "base_restraint": str,
+    "include_columns": bool, "include_beams": bool, "include_slabs": bool, "template_path": str,
+}
+
+
+def make_config(decimal_separator: str | None = None, overrides: dict[str, Any] | None = None) -> Config:
+    """Config do nucleo = config/default.toml + ajustes da tela (separador decimal e os knobs expostos)."""
     cfg = load_config()
+    changes: dict[str, Any] = {}
     if decimal_separator and decimal_separator != cfg.etabs.decimal_separator:
-        cfg = replace(cfg, etabs=replace(cfg.etabs, decimal_separator=decimal_separator))
+        changes["decimal_separator"] = decimal_separator
+    for key, typ in _EXPOSED_ETABS.items():
+        if overrides is None or overrides.get(key) is None:
+            continue
+        changes[key] = bool(overrides[key]) if typ is bool else str(overrides[key])
+    if changes:
+        cfg = replace(cfg, etabs=replace(cfg.etabs, **changes))
     return cfg
+
+
+def etabs_config_dict(cfg: Config) -> dict[str, Any]:
+    """Valores atuais dos knobs expostos na tela de Criterios (padroes do config/default.toml)."""
+    return {k: getattr(cfg.etabs, k) for k in _EXPOSED_ETABS}
 
 
 # --------------------------------------------------------------- serializadores

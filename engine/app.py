@@ -34,6 +34,11 @@ def create_app(token: str | None = None) -> FastAPI:
     def cfg_core():
         return S.make_config(cfg_app.get("decimal_separator"))
 
+    def cfg_from(data: dict[str, Any]):
+        """Config do nucleo com os criterios do projeto (body `options`), caindo no padrao do app se ausentes."""
+        opt = data.get("options") or {}
+        return S.make_config(opt.get("decimal_separator") or cfg_app.get("decimal_separator"), opt)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         jobs.bind_loop(asyncio.get_running_loop())
@@ -74,6 +79,11 @@ def create_app(token: str | None = None) -> FastAPI:
         CFG.save(cfg_app)
         return CFG.describe(cfg_app, CFG.resolve_workers(cfg_app))
 
+    @app.get(f"{API}/config", dependencies=[Depends(auth)])
+    async def get_config() -> dict[str, Any]:
+        """Padroes dos criterios de modelagem (do config/default.toml) para preencher a tela de Criterios."""
+        return S.etabs_config_dict(cfg_core())
+
     # --- importacao TQS -------------------------------------------------------
     @app.post(f"{API}/scan", dependencies=[Depends(auth)])
     async def scan(data: dict[str, Any] = Body(...)) -> dict[str, Any]:
@@ -84,7 +94,7 @@ def create_app(token: str | None = None) -> FastAPI:
         if not os.path.isdir(folder):
             raise HTTPException(404, f"Pasta nao encontrada: {folder}")
         try:
-            bd = await jobs.run_thread(S.scan, folder, cfg_core())
+            bd = await jobs.run_thread(S.scan, folder, cfg_from(data))
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(422, f"Falha ao varrer a pasta: {exc}") from exc
         CFG.add_recent(cfg_app, folder)
@@ -109,7 +119,7 @@ def create_app(token: str | None = None) -> FastAPI:
         if not folder or not os.path.isdir(folder):
             raise HTTPException(404, f"Pasta nao encontrada: {folder}")
         output = data.get("output") or None
-        job = jobs.submit("convert", S.convert, folder, output, cfg_core())
+        job = jobs.submit("convert", S.convert, folder, output, cfg_from(data))
         return job.public()
 
     # --- validacao no ETABS via COM (job) --------------------------------------

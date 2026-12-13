@@ -1,7 +1,10 @@
 // Cliente do motor local. No app Tauri a porta e o token vem do Rust (comando `engine_info`); no navegador
 // (dev sem Tauri) usa VITE_ENGINE_URL (padrao http://127.0.0.1:8765) sem token.
 
-import type { Building, ConvertResult, Health, Job, Settings } from "./types";
+import type { Building, ConvertResult, Criteria, Health, Job, Settings } from "./types";
+
+// opcoes enviadas ao motor no scan/convert: separador decimal + os criterios do projeto (parciais)
+export type EngineOptions = { decimal_separator?: string } & Partial<Criteria>;
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -72,9 +75,10 @@ export const api = {
   settings: () => call<Settings>("/settings"),
   setSettings: (patch: Partial<Pick<Settings, "workers" | "decimal_separator">>) =>
     call<Settings>("/settings", { method: "PUT", body: JSON.stringify(patch) }),
-  scan: (folder: string) => post<Building>("/scan", { folder }),
+  config: () => call<Criteria>("/config"),
+  scan: (folder: string, options?: EngineOptions) => post<Building>("/scan", { folder, options }),
   analyze: (ldf: string, lst?: string | null) => post<unknown>("/analyze", { ldf, lst }),
-  startConvert: (folder: string, output?: string | null) => post<Job>("/jobs/convert", { folder, output }),
+  startConvert: (folder: string, output?: string | null, options?: EngineOptions) => post<Job>("/jobs/convert", { folder, output, options }),
   job: <T>(id: string) => call<Job<T>>(`/jobs/${id}`),
   cancel: (id: string) => call<{ cancelled: boolean }>(`/jobs/${id}`, { method: "DELETE" }),
 };

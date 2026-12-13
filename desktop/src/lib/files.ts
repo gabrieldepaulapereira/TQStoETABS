@@ -55,6 +55,21 @@ export async function pickE2kOutput(suggestedName: string): Promise<string | nul
   return chosen ?? null;
 }
 
+/** Escolhe um .e2k de referencia (template do escritorio). Devolve o caminho. */
+export async function pickE2kInput(): Promise<string | null> {
+  if (!isTauri) {
+    const p = window.prompt("Caminho do .e2k de referência (dev sem Tauri):", "");
+    return p || null;
+  }
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const path = await open({
+    multiple: false,
+    filters: [{ name: "Modelo ETABS", extensions: ["e2k", "$et"] }],
+    title: "Selecione o .e2k de referência (template)",
+  });
+  return typeof path === "string" ? path : null;
+}
+
 /** Revela um arquivo/pasta no Explorer. */
 export async function revealPath(path: string): Promise<void> {
   if (!isTauri) return;

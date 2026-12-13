@@ -43,6 +43,7 @@ const PAGES: Record<Page, React.ReactNode> = {
 export default function App() {
   const { page, setPage, theme, setTheme, project, dirty, filePath, health, engineError, convertJob, convertResult } = useApp();
   const setHealth = useApp((s) => s.setHealth);
+  const setEngineConfig = useApp((s) => s.setEngineConfig);
   const markSaved = useApp((s) => s.markSaved);
   const setName = useApp((s) => s.setName);
   const loadProject = useApp((s) => s.loadProject);
@@ -62,7 +63,9 @@ export default function App() {
     (async () => {
       try {
         const h = await waitHealthy();
-        if (alive) setHealth(h);
+        if (!alive) return;
+        setHealth(h);
+        try { setEngineConfig(await api.config()); } catch { /* usa padroes locais */ }
       } catch (e) {
         if (alive) setHealth(null, `Motor indisponível: ${(e as Error).message}`);
       }
@@ -79,7 +82,7 @@ export default function App() {
       alive = false;
       clearInterval(t);
     };
-  }, [setHealth]);
+  }, [setHealth, setEngineConfig]);
 
   const doOpen = async () => {
     const f = await openProjectFile();
